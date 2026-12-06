@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-const APP_VERSION = 'v1.3.2';
+const APP_VERSION = 'v1.3.3';
 const STORAGE_KEY = 'dubante_celulares_persistent_data';
 const SYNC_ROW_ID = 'duban_taller_main_state';
 const ROLE_PREF_KEY = 'duban_taller_selected_role';
@@ -82,21 +82,24 @@ const INITIAL_DEVICE_CATALOG = [
     name: 'iPhone',
     series: [
       {
-        id: 'iphone_6_7_8',
+        id: 'iphone_6_8_se',
         name: 'Línea 6 / 7 / 8 / SE',
         models: [
           'iPhone 6',
+          'iPhone 6 Plus',
           'iPhone 6s',
           'iPhone 6s Plus',
           'iPhone 7',
           'iPhone 7 Plus',
           'iPhone 8',
           'iPhone 8 Plus',
-          'iPhone SE',
+          'iPhone SE (1.ª gen.)',
+          'iPhone SE (2.ª gen.)',
+          'iPhone SE (3.ª gen.)',
         ],
       },
       {
-        id: 'iphone_x',
+        id: 'iphone_x_xs_xr',
         name: 'Línea X / XR / XS',
         models: ['iPhone X', 'iPhone XR', 'iPhone XS', 'iPhone XS Max'],
       },
@@ -128,13 +131,14 @@ const INITIAL_DEVICE_CATALOG = [
       {
         id: 'iphone_16',
         name: 'Línea 16',
-        models: ['iPhone 16', 'iPhone 16 Plus', 'iPhone 16 Pro', 'iPhone 16 Pro Max'],
+        models: ['iPhone 16', 'iPhone 16 Plus', 'iPhone 16 Pro', 'iPhone 16 Pro Max', 'iPhone 16e'],
       },
       {
         id: 'iphone_17_18',
         name: 'Línea 17 / 18',
         models: [
           'iPhone 17',
+          'iPhone 17 Air',
           'iPhone 17 Pro',
           'iPhone 17 Pro Max',
           'iPhone 18 Pro',
@@ -148,33 +152,38 @@ const INITIAL_DEVICE_CATALOG = [
     name: 'Samsung',
     series: [
       {
-        id: 'samsung_a0_a1',
-        name: 'Línea A0x / A1x',
+        id: 'samsung_linea_a',
+        name: 'Línea A (A0x / A1x / A2x / A3x / A5x / A7x)',
         models: [
+          'Samsung A01',
+          'Samsung A02',
+          'Samsung A02s',
           'Samsung A03',
           'Samsung A03 Core',
           'Samsung A03s',
           'Samsung A04',
+          'Samsung A04e',
+          'Samsung A04s',
           'Samsung A05',
           'Samsung A05s',
           'Samsung A06',
           'Samsung A07',
+          'Samsung A10',
+          'Samsung A10s',
           'Samsung A11',
           'Samsung A12',
           'Samsung A13',
+          'Samsung A14 4G',
           'Samsung A14 5G',
+          'Samsung A15 4G',
           'Samsung A15 5G',
+          'Samsung A16 4G',
           'Samsung A16 5G',
           'Samsung A17',
-        ],
-      },
-      {
-        id: 'samsung_a2_a7',
-        name: 'Línea A2x / A3x / A5x / A7x',
-        models: [
           'Samsung A20',
           'Samsung A20s',
           'Samsung A21s',
+          'Samsung A22 4G',
           'Samsung A22 5G',
           'Samsung A23',
           'Samsung A24',
@@ -182,36 +191,77 @@ const INITIAL_DEVICE_CATALOG = [
           'Samsung A26',
           'Samsung A27',
           'Samsung A30',
+          'Samsung A30s',
           'Samsung A31',
           'Samsung A32 4G',
-          'Samsung A33',
+          'Samsung A32 5G',
+          'Samsung A33 5G',
+          'Samsung A34 5G',
           'Samsung A35 5G',
           'Samsung A36',
           'Samsung A37',
+          'Samsung A50',
           'Samsung A51',
           'Samsung A52',
-          'Samsung A54',
-          'Samsung A55',
+          'Samsung A52s 5G',
+          'Samsung A53 5G',
+          'Samsung A54 5G',
+          'Samsung A55 5G',
+          'Samsung A56',
           'Samsung A57',
           'Samsung A70',
+          'Samsung A71',
+          'Samsung A72',
         ],
       },
       {
-        id: 'samsung_s',
-        name: 'Línea S / Z / Note',
+        id: 'samsung_linea_s',
+        name: 'Línea S (S10 / S20 / S21 / S22 / S23 / S24 / S25)',
         models: [
+          'Samsung S10',
+          'Samsung S10e',
+          'Samsung S10+',
+          'Samsung S20',
           'Samsung S20 FE',
+          'Samsung S20 Ultra',
+          'Samsung S21',
           'Samsung S21 FE',
+          'Samsung S21 Ultra',
+          'Samsung S22',
+          'Samsung S22+',
           'Samsung S22 Ultra',
           'Samsung S23',
           'Samsung S23 FE',
+          'Samsung S23+',
           'Samsung S23 Ultra',
           'Samsung S24',
+          'Samsung S24 FE',
+          'Samsung S24+',
           'Samsung S24 Ultra',
+          'Samsung S25',
+          'Samsung S25 Ultra',
+        ],
+      },
+      {
+        id: 'samsung_linea_z_note_j',
+        name: 'Línea Z (Flip / Fold) / Note / J',
+        models: [
+          'Samsung Z Flip 3',
           'Samsung Z Flip 4',
+          'Samsung Z Flip 5',
+          'Samsung Z Flip 6',
+          'Samsung Z Fold 3',
+          'Samsung Z Fold 4',
+          'Samsung Z Fold 5',
+          'Samsung Z Fold 6',
           'Samsung Note 8',
           'Samsung Note 9',
-          'Samsung J6 Plus',
+          'Samsung Note 10',
+          'Samsung Note 10+',
+          'Samsung Note 20',
+          'Samsung Note 20 Ultra',
+          'Samsung J4+',
+          'Samsung J6+',
           'Samsung J7 Prime',
         ],
       },
@@ -219,35 +269,33 @@ const INITIAL_DEVICE_CATALOG = [
   },
   {
     id: 'xiaomi',
-    name: 'Xiaomi / Redmi',
+    name: 'Xiaomi / Redmi / Poco',
     series: [
       {
-        id: 'redmi_note_7_12',
-        name: 'Redmi Note 7 al 12',
+        id: 'redmi_note_series',
+        name: 'Línea Redmi Note',
         models: [
           'Redmi Note 7',
           'Redmi Note 8',
           'Redmi Note 8 Pro',
           'Redmi Note 9',
           'Redmi Note 9S',
+          'Redmi Note 9 Pro',
           'Redmi Note 10',
-          'Redmi Note 10 Pro',
           'Redmi Note 10S',
+          'Redmi Note 10 Pro',
           'Redmi Note 11',
+          'Redmi Note 11S',
           'Redmi Note 11 Pro',
           'Redmi Note 12',
-          'Redmi Note 12 Pro',
           'Redmi Note 12S',
-        ],
-      },
-      {
-        id: 'redmi_note_13_17',
-        name: 'Redmi Note 13 al 17',
-        models: [
+          'Redmi Note 12 Pro',
           'Redmi Note 13',
+          'Redmi Note 13 5G',
           'Redmi Note 13 Pro',
           'Redmi Note 13 Pro Plus',
           'Redmi Note 14',
+          'Redmi Note 14 5G',
           'Redmi Note 14 Pro',
           'Redmi Note 14 Pro Plus',
           'Redmi Note 15',
@@ -257,14 +305,15 @@ const INITIAL_DEVICE_CATALOG = [
         ],
       },
       {
-        id: 'redmi_num',
-        name: 'Redmi / Poco / Mi',
+        id: 'redmi_poco_mi',
+        name: 'Línea Redmi / Poco / Mi',
         models: [
           'Redmi 9',
           'Redmi 9A',
           'Redmi 9C',
           'Redmi 9T',
           'Redmi 10',
+          'Redmi 10C',
           'Redmi 12',
           'Redmi 12C',
           'Redmi 13',
@@ -273,11 +322,15 @@ const INITIAL_DEVICE_CATALOG = [
           'Redmi 15',
           'Redmi 15C',
           'Redmi A1',
+          'Redmi A2',
           'Redmi A3',
           'Redmi A5',
+          'Poco M5',
           'Poco X5 Pro',
+          'Poco X6 Pro',
           'Poco X7 Pro',
           'Xiaomi 13T',
+          'Xiaomi 14T',
           'Xiaomi Mi 10T',
           'Xiaomi Mi 11T Pro',
           'Redmi Pad 2',
@@ -290,71 +343,59 @@ const INITIAL_DEVICE_CATALOG = [
     name: 'Motorola',
     series: [
       {
-        id: 'moto_g',
+        id: 'moto_g_series',
         name: 'Línea Moto G',
         models: [
           'Moto G7',
+          'Moto G8',
+          'Moto G9 Play',
           'Moto G13',
+          'Moto G14',
           'Moto G15',
           'Moto G16',
           'Moto G17 Power',
           'Moto G20',
-          'Moto G21',
           'Moto G22',
+          'Moto G23',
           'Moto G24',
           'Moto G30',
           'Moto G31',
+          'Moto G32',
           'Moto G34',
           'Moto G41',
           'Moto G50 5G',
           'Moto G52',
+          'Moto G53',
           'Moto G54 5G',
           'Moto G55 5G',
           'Moto G60',
           'Moto G77',
           'Moto G82',
           'Moto G84',
+          'Moto G85',
         ],
       },
       {
-        id: 'moto_e_edge',
+        id: 'moto_e_edge_series',
         name: 'Línea Moto E / Edge / One',
         models: [
-          'Moto E6',
+          'Moto E6i',
           'Moto E6s',
+          'Moto E7',
           'Moto E7 Plus',
           'Moto E13',
+          'Moto E14',
           'Moto E15',
           'Moto E20',
           'Moto E22',
           'Moto E40',
+          'Moto Edge 30',
           'Moto Edge 40',
           'Moto Edge 40 Neo',
           'Moto Edge 50 Fusion',
+          'Moto Edge 50 Pro',
           'Moto Edge 60 Fusion',
           'Motorola One Fusion',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'tecno',
-    name: 'Tecno',
-    series: [
-      {
-        id: 'tecno_spark',
-        name: 'Tecno Spark',
-        models: [
-          'Tecno Spark Go 1',
-          'Tecno Spark Go 2',
-          'Tecno Spark Go 2024',
-          'Tecno Spark 8C',
-          'Tecno Spark 10C',
-          'Tecno Spark 10 Pro',
-          'Tecno Spark 20',
-          'Tecno Spark 30',
-          'Tecno Spark 30C',
-          'Tecno Spark 50',
         ],
       },
     ],
@@ -364,39 +405,70 @@ const INITIAL_DEVICE_CATALOG = [
     name: 'Honor',
     series: [
       {
-        id: 'honor_general',
-        name: 'Modelos Honor',
+        id: 'honor_x_num',
+        name: 'Línea Honor X / Numérica',
         models: [
+          'Honor X5',
           'Honor X5b',
           'Honor X5b Plus',
           'Honor X5c',
+          'Honor X6',
           'Honor X6a',
+          'Honor X6b',
           'Honor X6b Plus',
           'Honor X6s',
+          'Honor X7',
           'Honor X7a',
           'Honor X7b',
+          'Honor X7c',
           'Honor X8',
           'Honor X8a',
+          'Honor X8b',
           'Honor X8d',
+          'Honor X9a',
+          'Honor X9b',
+          'Honor 90 Lite',
           'Honor 200 Smart',
           'Honor 400 Smart',
           'Honor Magic 5 Lite',
+          'Honor Magic 6 Lite',
+          'Honor Magic 7 Lite',
           'Honor Pad X8a',
         ],
       },
     ],
   },
   {
-    id: 'infinix',
-    name: 'Infinix',
+    id: 'tecno_infinix',
+    name: 'Tecno / Infinix',
     series: [
       {
-        id: 'infinix_general',
-        name: 'Hot / Smart / Note',
+        id: 'tecno_spark_line',
+        name: 'Tecno Spark / Pop / Camon',
+        models: [
+          'Tecno Spark Go 1',
+          'Tecno Spark Go 2',
+          'Tecno Spark Go 2024',
+          'Tecno Spark 8C',
+          'Tecno Spark 10C',
+          'Tecno Spark 10 Pro',
+          'Tecno Spark 20',
+          'Tecno Spark 20C',
+          'Tecno Spark 30',
+          'Tecno Spark 30C',
+          'Tecno Spark 50',
+          'Tecno Pop 8',
+          'Tecno Camon 30',
+        ],
+      },
+      {
+        id: 'infinix_hot_smart_note',
+        name: 'Infinix Hot / Smart / Note',
         models: [
           'Infinix Hot 20',
           'Infinix Hot 30',
           'Infinix Hot 30i',
+          'Infinix Hot 40i',
           'Infinix Hot 50i',
           'Infinix Hot 50 Pro+',
           'Infinix Hot 60 Pro+',
@@ -406,6 +478,7 @@ const INITIAL_DEVICE_CATALOG = [
           'Infinix Smart 10',
           'Infinix Smart 20',
           'Infinix Note 30',
+          'Infinix Note 40',
           'Infinix Note Edge 5G',
           'Infinix Note 60 Pro',
         ],
@@ -419,23 +492,51 @@ const INITIAL_DEVICE_CATALOG = [
       {
         id: 'realme_line',
         name: 'Realme',
-        models: ['Realme C51', 'Realme C53', 'Realme C65', 'Realme C67 4G', 'Realme C71', 'Realme Note 50'],
+        models: [
+          'Realme C51',
+          'Realme C53',
+          'Realme C55',
+          'Realme C61',
+          'Realme C65',
+          'Realme C67 4G',
+          'Realme C71',
+          'Realme Note 50',
+          'Realme Note 60',
+        ],
       },
       {
         id: 'vivo_line',
         name: 'Vivo',
-        models: ['Vivo Y04', 'Vivo Y16', 'Vivo Y17s', 'Vivo Y19s', 'Vivo Y21s', 'Vivo Y27 4G', 'Vivo Y35', 'Vivo Y36'],
-      },
-      {
-        id: 'oppo_line',
-        name: 'Oppo',
-        models: ['Oppo A5 Pro 5G', 'Oppo A20', 'Oppo A40', 'Oppo A54', 'Oppo A57', 'Oppo A58 5G', 'Oppo A80'],
-      },
-      {
-        id: 'zte_nokia_tcl',
-        name: 'ZTE / Nokia / TCL',
         models: [
+          'Vivo Y03',
+          'Vivo Y04',
+          'Vivo Y16',
+          'Vivo Y17s',
+          'Vivo Y19s',
+          'Vivo Y21s',
+          'Vivo Y22',
+          'Vivo Y27 4G',
+          'Vivo Y28',
+          'Vivo Y35',
+          'Vivo Y36',
+        ],
+      },
+      {
+        id: 'oppo_zte_nokia',
+        name: 'Oppo / ZTE / Nokia / TCL',
+        models: [
+          'Oppo A18',
+          'Oppo A20',
+          'Oppo A40',
+          'Oppo A54',
+          'Oppo A57',
+          'Oppo A58 5G',
+          'Oppo A60',
+          'Oppo A78',
+          'Oppo A80',
+          'Oppo A5 Pro 5G',
           'ZTE Blade A35e',
+          'ZTE Blade A54',
           'ZTE Blade A55',
           'ZTE Blade A56',
           'ZTE Blade V50',
@@ -473,17 +574,26 @@ const INITIAL_DEVICE_CATALOG = [
 ];
 
 const INITIAL_PART_PRESETS = [
+  'Cambio de pantalla',
+  'Cambio de batería',
+  'Cambio de pin de carga',
+  'Cambio de flex de carga',
+  'Cambio de flex power / volumen',
+  'Cambio de tapa trasera',
+  'Cambio de glass / táctil',
+  'Limpieza por humedad / sulfato',
+  'Mantenimiento general y limpieza',
+  'Cambio de parlante / auricular',
+  'Cambio de micrófono',
+  'Cambio de cámara trasera / frontal',
+  'Reballing / Reparación de placa',
+  'Liberación / Software / Cuenta',
   'LCD',
   'AMOLED',
   'JK',
   'GX',
   'Incell con marco',
   'LCD sin marco',
-  'Batería',
-  'Pin de carga',
-  'Flex de carga',
-  'Flex power / botones',
-  'Tapa trasera',
   'Vidrio templado',
   'Vidrio antiespía',
   'Talco',
@@ -491,8 +601,6 @@ const INITIAL_PART_PRESETS = [
   'Forro Space',
   'Aritos de cámara',
   'Bandeja SIM',
-  'Parlante / Auricular',
-  'Lógica',
 ];
 
 const INITIAL_SUPPLIERS = [
@@ -1695,7 +1803,7 @@ export default function App() {
     const hasKeys = Object.keys(row.data).length > 0;
     if (!hasKeys) return false;
 
-    const remoteNormalized = normalizeStoredData(row.data);
+    const remoteNormalized = preserveLocalTheme(normalizeStoredData(row.data));
     const remoteStamp = remoteNormalized.updatedAt || row.updated_at || '';
     const remoteTs = new Date(remoteStamp || 0).getTime();
     const localTs = new Date(lastCloudUpdatedAtRef.current || 0).getTime();
@@ -1845,6 +1953,43 @@ export default function App() {
     return () => clearTimeout(pushTimer);
   }, [data, sessionUser]);
 
+  const DEVICE_THEME_KEY = 'duban_taller_device_theme_v1';
+  const [deviceTheme, setDeviceTheme] = useState(() => {
+    try {
+      const savedLocalTheme = localStorage.getItem(DEVICE_THEME_KEY);
+      if (savedLocalTheme === 'dark' || savedLocalTheme === 'light' || savedLocalTheme === 'system') {
+        return savedLocalTheme;
+      }
+      const savedDataRaw = localStorage.getItem(STORAGE_KEY);
+      if (savedDataRaw) {
+        const parsedData = JSON.parse(savedDataRaw);
+        if (parsedData?.theme === 'dark' || parsedData?.theme === 'light' || parsedData?.theme === 'system') {
+          return parsedData.theme;
+        }
+      }
+    } catch {
+      // Ignorar
+    }
+    return 'dark';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DEVICE_THEME_KEY, deviceTheme);
+    } catch {
+      // Ignorar
+    }
+  }, [deviceTheme]);
+
+  // Al recibir datos remotos de la nube, conservar el tema local de este dispositivo para no pisar al trabajador/dueño
+  const preserveLocalTheme = useCallback(
+    (normalizedRemote) => ({
+      ...normalizedRemote,
+      theme: deviceTheme,
+    }),
+    [deviceTheme]
+  );
+
   const [systemPrefersDark, setSystemPrefersDark] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -1880,7 +2025,7 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
-  const isDark = data.theme === 'system' ? systemPrefersDark : data.theme === 'dark';
+  const isDark = deviceTheme === 'system' ? systemPrefersDark : deviceTheme === 'dark';
 
   useEffect(() => {
     const rootBg = isDark ? '#060807' : '#F3F7F4';
@@ -1910,95 +2055,24 @@ export default function App() {
       document.addEventListener('gesturechange', preventGesture, { passive: false });
       document.addEventListener('gestureend', preventGesture, { passive: false });
 
-      let cancelledIconSync = false;
-      const customLogo = (data.shopLogo || '').trim();
-      const candidates = [
-        customLogo,
-        '/logo-duban.png',
-        '/logo-duban.png.jpg',
-        '/logo-duban.jpg',
-        '/icons/icon-192x192.png',
-      ].filter((v, idx, arr) => v && arr.indexOf(v) === idx);
+      const activeLogo = (data.shopLogo || '').trim() || '/logo-duban.png';
+      let appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
+      if (!appleIcon) {
+        appleIcon = document.createElement('link');
+        appleIcon.setAttribute('rel', 'apple-touch-icon');
+        document.head.appendChild(appleIcon);
+      }
+      appleIcon.setAttribute('href', activeLogo);
 
-      const applyHeadIcons = (resolvedHref) => {
-        if (cancelledIconSync || !resolvedHref) return;
-        const rels = ['icon', 'shortcut icon', 'apple-touch-icon', 'apple-touch-icon-precomposed'];
-        rels.forEach((relName) => {
-          const existing = document.querySelectorAll(`link[rel="${relName}"]`);
-          if (existing.length > 0) {
-            existing.forEach((el) => {
-              el.setAttribute('href', resolvedHref);
-              if (relName === 'icon') el.setAttribute('type', 'image/png');
-            });
-          } else {
-            const linkEl = document.createElement('link');
-            linkEl.setAttribute('rel', relName);
-            if (relName === 'icon') linkEl.setAttribute('type', 'image/png');
-            linkEl.setAttribute('href', resolvedHref);
-            document.head.appendChild(linkEl);
-          }
-        });
-
-        try {
-          const manifestObj = {
-            name: data.shopName || 'Duban Taller de Celulares',
-            short_name: 'Duban Taller',
-            start_url: '/',
-            display: 'standalone',
-            background_color: '#060807',
-            theme_color: '#060807',
-            icons: [
-              { src: resolvedHref, sizes: '192x192', type: 'image/png' },
-              { src: resolvedHref, sizes: '512x512', type: 'image/png' },
-            ],
-          };
-          const manifestBlob = new Blob([JSON.stringify(manifestObj)], {
-            type: 'application/manifest+json',
-          });
-          const manifestUrl = URL.createObjectURL(manifestBlob);
-          let manifestLink = document.querySelector('link[rel="manifest"]');
-          if (!manifestLink) {
-            manifestLink = document.createElement('link');
-            manifestLink.setAttribute('rel', 'manifest');
-            document.head.appendChild(manifestLink);
-          }
-          manifestLink.setAttribute('href', manifestUrl);
-        } catch {
-          // Ignorar si el navegador bloquea blob manifest
-        }
-      };
-
-      const tryLoadCandidate = (index) => {
-        if (cancelledIconSync || index >= candidates.length) return;
-        const urlToTry = candidates[index];
-        const testImg = new Image();
-        testImg.crossOrigin = 'anonymous';
-        testImg.onload = () => {
-          if (cancelledIconSync) return;
-          try {
-            const canvas = document.createElement('canvas');
-            canvas.width = 180;
-            canvas.height = 180;
-            const ctx = canvas.getContext('2d');
-            ctx.drawImage(testImg, 0, 0, 180, 180);
-            const pngDataUrl = canvas.toDataURL('image/png', 0.95);
-            applyHeadIcons(pngDataUrl);
-          } catch {
-            applyHeadIcons(urlToTry);
-          }
-        };
-        testImg.onerror = () => {
-          tryLoadCandidate(index + 1);
-        };
-        testImg.src = urlToTry.startsWith('data:')
-          ? urlToTry
-          : `${urlToTry}${urlToTry.includes('?') ? '&' : '?'}v=${APP_VERSION}`;
-      };
-
-      tryLoadCandidate(0);
+      let favIcon = document.querySelector('link[rel="icon"]');
+      if (!favIcon) {
+        favIcon = document.createElement('link');
+        favIcon.setAttribute('rel', 'icon');
+        document.head.appendChild(favIcon);
+      }
+      favIcon.setAttribute('href', activeLogo);
 
       return () => {
-        cancelledIconSync = true;
         document.removeEventListener('gesturestart', preventGesture);
         document.removeEventListener('gesturechange', preventGesture);
         document.removeEventListener('gestureend', preventGesture);
@@ -2302,7 +2376,7 @@ export default function App() {
           cloudFetchError = error.message || 'Error de conexión con Supabase';
           setSyncStatus('offline');
         } else if (row && row.data && typeof row.data === 'object') {
-          const remoteNorm = normalizeStoredData(row.data);
+          const remoteNorm = preserveLocalTheme(normalizeStoredData(row.data));
           if (Array.isArray(remoteNorm.appUsers) && remoteNorm.appUsers.length > 0) {
             latestUsers = remoteNorm.appUsers;
           }
@@ -3725,7 +3799,7 @@ export default function App() {
     reader.onload = (ev) => {
       try {
         const parsed = JSON.parse(String(ev.target?.result || '{}'));
-        setData((prev) => normalizeStoredData({ ...prev, ...parsed }));
+        setData((prev) => preserveLocalTheme(normalizeStoredData({ ...prev, ...parsed })));
         showToast('Datos restaurados y sincronizados');
       } catch {
         showToast('Archivo de respaldo no válido');
@@ -4450,13 +4524,13 @@ export default function App() {
                   <span style={{ fontSize: '30px', fontWeight: 800, color: '#FFFFFF' }}>••••••</span>
                 ) : (
                   <span
+                    key={`hero-amt-${isDark ? 'dark' : 'light'}`}
                     style={{
                       fontSize: '30px',
                       fontWeight: 800,
                       letterSpacing: '-0.8px',
-                      background: theme.silverGradient,
-                      WebkitBackgroundClip: 'text',
-                      WebkitTextFillColor: 'transparent',
+                      color: '#FFFFFF',
+                      transition: `color 0.25s ${iosEase}`,
                     }}
                   >
                     {formatMoney(summaryMetrics.todayCollected)}
@@ -4492,8 +4566,26 @@ export default function App() {
               </div>
             </section>
 
-            {/* Botones directos: Arreglo y Realizar pedido */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '8px' }}>
+            {/* Botones directos: Realizar pedido a la izquierda, Arreglo a la derecha */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.35fr', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => setActiveTab('pedidos')}
+                style={{
+                  width: '100%',
+                  padding: '14px 10px',
+                  borderRadius: '16px',
+                  border: `1.5px solid ${theme.accentGreenBright}`,
+                  backgroundColor: theme.accentGreenSoft,
+                  color: theme.accentGreenText,
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Realizar pedido ({summaryMetrics.pendingOrdersCount})
+              </button>
+
               <button
                 type="button"
                 onClick={openNewRepairModal}
@@ -4515,24 +4607,6 @@ export default function App() {
                 }}
               >
                 <span style={{ fontSize: '18px', lineHeight: 1 }}>+</span> Arreglo
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('pedidos')}
-                style={{
-                  width: '100%',
-                  padding: '14px 10px',
-                  borderRadius: '16px',
-                  border: `1.5px solid ${theme.accentGreenBright}`,
-                  backgroundColor: theme.accentGreenSoft,
-                  color: theme.accentGreenText,
-                  fontSize: '13px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
-              >
-                Realizar pedido ({summaryMetrics.pendingOrdersCount})
               </button>
             </div>
 
@@ -6787,26 +6861,26 @@ export default function App() {
               )}
             </CollapsibleSection>
 
-            {/* 2. Apariencia (abierto por defecto) */}
+            {/* 2. Apariencia (solo en este dispositivo, sin afectar otros dispositivos) */}
             <CollapsibleSection
               title="Apariencia"
-              subtitle="Negro, Claro o Sistema"
+              subtitle="Solo este dispositivo • Oscuro, Claro o Sistema"
               isOpen={openCfgSections.apariencia}
               onToggle={() => toggleCfgSection('apariencia')}
               theme={theme}
             >
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
                 {[
-                  { id: 'dark', label: 'Negro' },
+                  { id: 'dark', label: 'Oscuro' },
                   { id: 'light', label: 'Claro' },
                   { id: 'system', label: 'Sistema' },
                 ].map((opt) => {
-                  const selected = data.theme === opt.id;
+                  const selected = deviceTheme === opt.id;
                   return (
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setData((prev) => ({ ...prev, theme: opt.id }))}
+                      onClick={() => setDeviceTheme(opt.id)}
                       style={{
                         padding: '10px 8px',
                         borderRadius: '12px',
