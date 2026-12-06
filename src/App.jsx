@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-const APP_VERSION = 'v1.3.1';
+const APP_VERSION = 'v1.3.2';
 const STORAGE_KEY = 'dubante_celulares_persistent_data';
 const SYNC_ROW_ID = 'duban_taller_main_state';
 const ROLE_PREF_KEY = 'duban_taller_selected_role';
@@ -1910,24 +1910,95 @@ export default function App() {
       document.addEventListener('gesturechange', preventGesture, { passive: false });
       document.addEventListener('gestureend', preventGesture, { passive: false });
 
-      const activeLogo = (data.shopLogo || '').trim() || '/logo-duban.png';
-      let appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
-      if (!appleIcon) {
-        appleIcon = document.createElement('link');
-        appleIcon.setAttribute('rel', 'apple-touch-icon');
-        document.head.appendChild(appleIcon);
-      }
-      appleIcon.setAttribute('href', activeLogo);
+      let cancelledIconSync = false;
+      const customLogo = (data.shopLogo || '').trim();
+      const candidates = [
+        customLogo,
+        '/logo-duban.png',
+        '/logo-duban.png.jpg',
+        '/logo-duban.jpg',
+        '/icons/icon-192x192.png',
+      ].filter((v, idx, arr) => v && arr.indexOf(v) === idx);
 
-      let favIcon = document.querySelector('link[rel="icon"]');
-      if (!favIcon) {
-        favIcon = document.createElement('link');
-        favIcon.setAttribute('rel', 'icon');
-        document.head.appendChild(favIcon);
-      }
-      favIcon.setAttribute('href', activeLogo);
+      const applyHeadIcons = (resolvedHref) => {
+        if (cancelledIconSync || !resolvedHref) return;
+        const rels = ['icon', 'shortcut icon', 'apple-touch-icon', 'apple-touch-icon-precomposed'];
+        rels.forEach((relName) => {
+          const existing = document.querySelectorAll(`link[rel="${relName}"]`);
+          if (existing.length > 0) {
+            existing.forEach((el) => {
+              el.setAttribute('href', resolvedHref);
+              if (relName === 'icon') el.setAttribute('type', 'image/png');
+            });
+          } else {
+            const linkEl = document.createElement('link');
+            linkEl.setAttribute('rel', relName);
+            if (relName === 'icon') linkEl.setAttribute('type', 'image/png');
+            linkEl.setAttribute('href', resolvedHref);
+            document.head.appendChild(linkEl);
+          }
+        });
+
+        try {
+          const manifestObj = {
+            name: data.shopName || 'Duban Taller de Celulares',
+            short_name: 'Duban Taller',
+            start_url: '/',
+            display: 'standalone',
+            background_color: '#060807',
+            theme_color: '#060807',
+            icons: [
+              { src: resolvedHref, sizes: '192x192', type: 'image/png' },
+              { src: resolvedHref, sizes: '512x512', type: 'image/png' },
+            ],
+          };
+          const manifestBlob = new Blob([JSON.stringify(manifestObj)], {
+            type: 'application/manifest+json',
+          });
+          const manifestUrl = URL.createObjectURL(manifestBlob);
+          let manifestLink = document.querySelector('link[rel="manifest"]');
+          if (!manifestLink) {
+            manifestLink = document.createElement('link');
+            manifestLink.setAttribute('rel', 'manifest');
+            document.head.appendChild(manifestLink);
+          }
+          manifestLink.setAttribute('href', manifestUrl);
+        } catch {
+          // Ignorar si el navegador bloquea blob manifest
+        }
+      };
+
+      const tryLoadCandidate = (index) => {
+        if (cancelledIconSync || index >= candidates.length) return;
+        const urlToTry = candidates[index];
+        const testImg = new Image();
+        testImg.crossOrigin = 'anonymous';
+        testImg.onload = () => {
+          if (cancelledIconSync) return;
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = 180;
+            canvas.height = 180;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(testImg, 0, 0, 180, 180);
+            const pngDataUrl = canvas.toDataURL('image/png', 0.95);
+            applyHeadIcons(pngDataUrl);
+          } catch {
+            applyHeadIcons(urlToTry);
+          }
+        };
+        testImg.onerror = () => {
+          tryLoadCandidate(index + 1);
+        };
+        testImg.src = urlToTry.startsWith('data:')
+          ? urlToTry
+          : `${urlToTry}${urlToTry.includes('?') ? '&' : '?'}v=${APP_VERSION}`;
+      };
+
+      tryLoadCandidate(0);
 
       return () => {
+        cancelledIconSync = true;
         document.removeEventListener('gesturestart', preventGesture);
         document.removeEventListener('gesturechange', preventGesture);
         document.removeEventListener('gestureend', preventGesture);
