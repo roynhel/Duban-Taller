@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-const APP_VERSION = 'v1.2.2';
+const APP_VERSION = 'v1.3.0';
 const STORAGE_KEY = 'dubante_celulares_persistent_data';
 const SYNC_ROW_ID = 'duban_taller_main_state';
 const ROLE_PREF_KEY = 'duban_taller_selected_role';
@@ -526,6 +526,7 @@ const DEFAULT_DATA = {
   ownerName: 'Duban Taller',
   shopPhone: '',
   shopAddress: '',
+  shopLogo: '/logo-duban.png',
   theme: 'dark',
   currency: 'COP',
   repairs: [],
@@ -622,7 +623,70 @@ const getRemainingWarrantyDays = (rep) => {
   return Math.max(0, 20 - elapsedDays);
 };
 
-// Sección plegable estilo acordeón (cerrada por defecto salvo las que se indiquen abiertas)
+// Emblema / Logo del taller (usa /logo-duban.png o logo subido en Configuración, con respaldo elegante)
+const BrandLogoMark = ({ logoSrc, size = 40, borderRadius = '12px', theme }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+  const resolvedSrc = (logoSrc || '').trim() || '/logo-duban.png';
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [resolvedSrc]);
+
+  if (!imgFailed) {
+    return (
+      <div
+        style={{
+          width: `${size}px`,
+          height: `${size}px`,
+          borderRadius,
+          overflow: 'hidden',
+          backgroundColor: theme.cardSolid,
+          border: `1.5px solid ${theme.borderStrong}`,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+          boxShadow: '0 4px 12px rgba(0, 0, 0, 0.25)',
+        }}
+      >
+        <img
+          src={resolvedSrc}
+          alt="Logo Duban Taller"
+          onError={() => setImgFailed(true)}
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            display: 'block',
+          }}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={{
+        width: `${size}px`,
+        height: `${size}px`,
+        borderRadius,
+        background: theme.iconCircleBg,
+        color: '#FFFFFF',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        fontWeight: 800,
+        fontSize: `${Math.round(size * 0.38)}px`,
+        flexShrink: 0,
+        boxShadow: '0 4px 12px rgba(0, 168, 132, 0.3)',
+      }}
+    >
+      DT
+    </div>
+  );
+};
+
+// Sección plegable estilo acordeón con transición suave estilo iOS
 const CollapsibleSection = ({ title, subtitle, isOpen, onToggle, theme, children }) => (
   <section
     style={{
@@ -630,12 +694,13 @@ const CollapsibleSection = ({ title, subtitle, isOpen, onToggle, theme, children
       border: `1px solid ${isOpen ? theme.borderStrong : theme.border}`,
       borderRadius: '18px',
       overflow: 'hidden',
-      transition: 'border-color 0.2s ease',
+      transition: 'border-color 0.32s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
     }}
   >
     <button
       type="button"
       onClick={onToggle}
+      className="ios-tap"
       style={{
         width: '100%',
         padding: '15px 16px',
@@ -651,7 +716,14 @@ const CollapsibleSection = ({ title, subtitle, isOpen, onToggle, theme, children
       }}
     >
       <div>
-        <div style={{ fontSize: '14.5px', fontWeight: 800, color: isOpen ? theme.accentGreenText : theme.textPrimary }}>
+        <div
+          style={{
+            fontSize: '14.5px',
+            fontWeight: 800,
+            color: isOpen ? theme.accentGreenText : theme.textPrimary,
+            transition: 'color 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
+          }}
+        >
           {title}
         </div>
         {subtitle && (
@@ -662,34 +734,51 @@ const CollapsibleSection = ({ title, subtitle, isOpen, onToggle, theme, children
       </div>
       <span
         style={{
-          fontSize: '14px',
+          fontSize: '16px',
           fontWeight: 800,
           color: theme.accentGreenText,
           flexShrink: 0,
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: '24px',
+          height: '24px',
+          transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+          transition: 'transform 0.34s cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       >
         {isOpen ? '−' : '+'}
       </span>
     </button>
 
-    {isOpen && (
-      <div
-        style={{
-          padding: '0 16px 16px',
-          borderTop: `1px solid ${theme.border}`,
-          paddingTop: '12px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '10px',
-        }}
-      >
-        {children}
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateRows: isOpen ? '1fr' : '0fr',
+        opacity: isOpen ? 1 : 0,
+        transition:
+          'grid-template-rows 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
+      }}
+    >
+      <div style={{ overflow: 'hidden' }}>
+        <div
+          style={{
+            padding: '0 16px 16px',
+            borderTop: `1px solid ${theme.border}`,
+            paddingTop: '12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px',
+          }}
+        >
+          {children}
+        </div>
       </div>
-    )}
+    </div>
   </section>
 );
 
-// Selector jerárquico: Marca -> Línea / Número -> Modelo -> Repuesto
+// Selector jerárquico: Marca -> Línea / Número -> Modelo -> Repuesto (con transiciones suaves estilo iOS)
 const HierarchicalCatalogPicker = ({
   catalog,
   partPresets,
@@ -761,6 +850,11 @@ const HierarchicalCatalogPicker = ({
   };
 
   const phoneSpecsTags = ['64GB', '128GB', '256GB', 'Libre', 'Con caja', 'Batería +85%'];
+  const stageKey = !selectedBrand
+    ? 'brands'
+    : !selectedSeries
+    ? `series-${selectedBrand.id}`
+    : `models-${selectedBrand.id}-${selectedSeries.id}`;
 
   return (
     <div
@@ -772,10 +866,16 @@ const HierarchicalCatalogPicker = ({
         display: 'flex',
         flexDirection: 'column',
         gap: '8px',
+        transition:
+          'border-color 0.3s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.3s cubic-bezier(0.22, 1, 0.36, 1)',
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-        <span style={{ fontSize: '11px', fontWeight: 700, color: theme.accentGreenText }}>
+        <span
+          key={`lbl-${stageKey}`}
+          className="ios-chip-stage"
+          style={{ fontSize: '11px', fontWeight: 700, color: theme.accentGreenText }}
+        >
           {!selectedBrand
             ? 'Elegir predeterminado por marca:'
             : !selectedSeries
@@ -784,10 +884,11 @@ const HierarchicalCatalogPicker = ({
         </span>
 
         {selectedBrand && (
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div className="ios-chip-stage" style={{ display: 'flex', gap: '8px' }}>
             {selectedBrand.series.length > 1 && selectedSeries && (
               <button
                 type="button"
+                className="ios-tap"
                 onClick={() => {
                   setSelectedSeriesId('');
                   setSelectedModel('');
@@ -799,7 +900,7 @@ const HierarchicalCatalogPicker = ({
                   fontSize: '11px',
                   fontWeight: 700,
                   cursor: 'pointer',
-                  padding: 0,
+                  padding: '2px 4px',
                 }}
               >
                 ← Líneas
@@ -807,6 +908,7 @@ const HierarchicalCatalogPicker = ({
             )}
             <button
               type="button"
+              className="ios-tap"
               onClick={handleResetAll}
               style={{
                 background: 'none',
@@ -815,7 +917,7 @@ const HierarchicalCatalogPicker = ({
                 fontSize: '11px',
                 fontWeight: 700,
                 cursor: 'pointer',
-                padding: 0,
+                padding: '2px 4px',
               }}
             >
               ← Marcas
@@ -825,11 +927,12 @@ const HierarchicalCatalogPicker = ({
       </div>
 
       {!selectedBrand && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+        <div key="stage-brands" className="ios-chip-stage" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
           {(catalog || []).map((brand) => (
             <button
               key={brand.id}
               type="button"
+              className="ios-tap"
               onClick={() => handlePickBrand(brand)}
               style={{
                 padding: '6px 10px',
@@ -849,11 +952,16 @@ const HierarchicalCatalogPicker = ({
       )}
 
       {selectedBrand && !selectedSeries && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+        <div
+          key={`stage-series-${selectedBrand.id}`}
+          className="ios-chip-stage"
+          style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}
+        >
           {selectedBrand.series.map((ser) => (
             <button
               key={ser.id}
               type="button"
+              className="ios-tap"
               onClick={() => handlePickSeries(ser)}
               style={{
                 padding: '7px 11px',
@@ -874,6 +982,8 @@ const HierarchicalCatalogPicker = ({
 
       {selectedBrand && selectedSeries && (
         <div
+          key={`stage-models-${selectedSeries.id}`}
+          className="ios-chip-stage"
           style={{
             display: 'flex',
             flexWrap: 'wrap',
@@ -889,6 +999,7 @@ const HierarchicalCatalogPicker = ({
               <button
                 key={mod}
                 type="button"
+                className="ios-tap"
                 onClick={() => handlePickModel(mod)}
                 style={{
                   padding: '6px 9px',
@@ -899,6 +1010,7 @@ const HierarchicalCatalogPicker = ({
                   fontSize: '11.5px',
                   fontWeight: 700,
                   cursor: 'pointer',
+                  transition: 'all 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
               >
                 {mod}
@@ -909,7 +1021,11 @@ const HierarchicalCatalogPicker = ({
       )}
 
       {selectedModel && showPartSelector && (
-        <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: '7px' }}>
+        <div
+          key={`parts-${selectedModel}`}
+          className="ios-chip-stage"
+          style={{ borderTop: `1px solid ${theme.border}`, paddingTop: '7px' }}
+        >
           <div style={{ fontSize: '10.5px', color: theme.textSecondary, marginBottom: '5px' }}>
             Selecciona el repuesto / tipo para <strong>{selectedModel}</strong>:
           </div>
@@ -928,6 +1044,7 @@ const HierarchicalCatalogPicker = ({
                 <button
                   key={part}
                   type="button"
+                  className="ios-tap"
                   onClick={() => handlePickPartOrTag(part)}
                   style={{
                     padding: '5px 9px',
@@ -938,6 +1055,7 @@ const HierarchicalCatalogPicker = ({
                     fontSize: '11px',
                     fontWeight: 700,
                     cursor: 'pointer',
+                    transition: 'all 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
                 >
                   {part}
@@ -949,7 +1067,11 @@ const HierarchicalCatalogPicker = ({
       )}
 
       {selectedModel && storageTags && (
-        <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: '7px' }}>
+        <div
+          key={`tags-${selectedModel}`}
+          className="ios-chip-stage"
+          style={{ borderTop: `1px solid ${theme.border}`, paddingTop: '7px' }}
+        >
           <div style={{ fontSize: '10.5px', color: theme.textSecondary, marginBottom: '5px' }}>
             Añadir detalle rápido a <strong>{selectedModel}</strong>:
           </div>
@@ -960,6 +1082,7 @@ const HierarchicalCatalogPicker = ({
                 <button
                   key={tag}
                   type="button"
+                  className="ios-tap"
                   onClick={() => handlePickPartOrTag(tag)}
                   style={{
                     padding: '5px 9px',
@@ -970,6 +1093,7 @@ const HierarchicalCatalogPicker = ({
                     fontSize: '11px',
                     fontWeight: 700,
                     cursor: 'pointer',
+                    transition: 'all 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
                 >
                   {tag}
@@ -983,7 +1107,7 @@ const HierarchicalCatalogPicker = ({
   );
 };
 
-// Componente interactivo para dibujar patrón deslizando el dedo/mouse
+// Componente interactivo para dibujar patrón deslizando el dedo/mouse con física suave estilo iOS
 const PatternPadInput = ({ sequence, onChange, theme }) => {
   const svgRef = useRef(null);
   const [isDrawing, setIsDrawing] = useState(false);
@@ -1065,6 +1189,7 @@ const PatternPadInput = ({ sequence, onChange, theme }) => {
 
   return (
     <div
+      className="ios-chip-stage"
       style={{
         backgroundColor: theme.cardSubtle,
         border: `1px solid ${sequence.length > 0 ? theme.accentGreenBright : theme.border}`,
@@ -1074,6 +1199,7 @@ const PatternPadInput = ({ sequence, onChange, theme }) => {
         flexDirection: 'column',
         alignItems: 'center',
         gap: '8px',
+        transition: 'border-color 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
       }}
     >
       <div
@@ -1093,6 +1219,7 @@ const PatternPadInput = ({ sequence, onChange, theme }) => {
         {sequence.length > 0 && (
           <button
             type="button"
+            className="ios-tap"
             onClick={() => onChange([])}
             style={{
               background: 'none',
@@ -1131,6 +1258,18 @@ const PatternPadInput = ({ sequence, onChange, theme }) => {
           <polyline
             fill="none"
             stroke={theme.accentGreenBright}
+            strokeOpacity="0.22"
+            strokeWidth="12"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            points={activeDots.map((d) => `${d.x},${d.y}`).join(' ')}
+          />
+        )}
+
+        {activeDots.length > 1 && (
+          <polyline
+            fill="none"
+            stroke={theme.accentGreenBright}
             strokeWidth="5"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -1154,8 +1293,23 @@ const PatternPadInput = ({ sequence, onChange, theme }) => {
         {PATTERN_DOTS.map((dot) => {
           const orderIdx = sequence.indexOf(dot.id);
           const isSelected = orderIdx !== -1;
+          const isLast = isSelected && orderIdx === sequence.length - 1;
           return (
             <g key={dot.id}>
+              {isSelected && (
+                <circle
+                  cx={dot.x}
+                  cy={dot.y}
+                  r={isLast ? 26 : 22}
+                  fill="none"
+                  stroke={theme.accentGreenBright}
+                  strokeOpacity={isLast ? 0.45 : 0.2}
+                  strokeWidth="2"
+                  style={{
+                    transition: 'all 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
+                  }}
+                />
+              )}
               <circle
                 cx={dot.x}
                 cy={dot.y}
@@ -1163,6 +1317,9 @@ const PatternPadInput = ({ sequence, onChange, theme }) => {
                 fill={isSelected ? theme.accentGreen : 'rgba(148, 163, 184, 0.14)'}
                 stroke={isSelected ? theme.accentGreenBright : theme.textMuted}
                 strokeWidth={isSelected ? 2.5 : 1.5}
+                style={{
+                  transition: 'all 0.26s cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
               />
               <text
                 x={dot.x}
@@ -1171,6 +1328,9 @@ const PatternPadInput = ({ sequence, onChange, theme }) => {
                 fontSize="12"
                 fontWeight="800"
                 fill={isSelected ? '#FFFFFF' : theme.textSecondary}
+                style={{
+                  transition: 'fill 0.24s ease',
+                }}
               >
                 {isSelected ? `${orderIdx + 1}` : dot.id}
               </text>
@@ -1186,7 +1346,7 @@ const PatternPadInput = ({ sequence, onChange, theme }) => {
   );
 };
 
-// Visor animado del patrón guardado
+// Visor animado del patrón guardado con trazo fluido estilo iOS
 const PatternPlaybackViewer = ({ sequence, theme }) => {
   const [visibleSteps, setVisibleSteps] = useState(sequence.length);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -1199,12 +1359,12 @@ const PatternPlaybackViewer = ({ sequence, theme }) => {
   useEffect(() => {
     if (!isPlaying) return;
     if (visibleSteps >= sequence.length) {
-      const doneTimer = setTimeout(() => setIsPlaying(false), 650);
+      const doneTimer = setTimeout(() => setIsPlaying(false), 700);
       return () => clearTimeout(doneTimer);
     }
     const stepTimer = setTimeout(() => {
       setVisibleSteps((prev) => prev + 1);
-    }, 450);
+    }, 380);
     return () => clearTimeout(stepTimer);
   }, [isPlaying, visibleSteps, sequence.length]);
 
@@ -1247,6 +1407,18 @@ const PatternPlaybackViewer = ({ sequence, theme }) => {
           <polyline
             fill="none"
             stroke={theme.accentGreenBright}
+            strokeOpacity="0.22"
+            strokeWidth="13"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            points={activeDots.map((d) => `${d.x},${d.y}`).join(' ')}
+          />
+        )}
+
+        {activeDots.length > 1 && (
+          <polyline
+            fill="none"
+            stroke={theme.accentGreenBright}
             strokeWidth="5.5"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -1262,6 +1434,20 @@ const PatternPlaybackViewer = ({ sequence, theme }) => {
 
           return (
             <g key={dot.id}>
+              {isSelected && (
+                <circle
+                  cx={dot.x}
+                  cy={dot.y}
+                  r={isLastShown ? 27 : 22}
+                  fill="none"
+                  stroke={theme.accentGreenBright}
+                  strokeOpacity={isLastShown ? 0.5 : 0.22}
+                  strokeWidth="2"
+                  style={{
+                    transition: 'all 0.32s cubic-bezier(0.22, 1, 0.36, 1)',
+                  }}
+                />
+              )}
               <circle
                 cx={dot.x}
                 cy={dot.y}
@@ -1281,6 +1467,9 @@ const PatternPlaybackViewer = ({ sequence, theme }) => {
                     : theme.textMuted
                 }
                 strokeWidth={isLastShown ? 3 : isSelected ? 2 : 1.5}
+                style={{
+                  transition: 'all 0.3s cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
               />
               <text
                 x={dot.x}
@@ -1303,6 +1492,7 @@ const PatternPlaybackViewer = ({ sequence, theme }) => {
 
       <button
         type="button"
+        className="ios-tap"
         onClick={handleReplay}
         style={{
           width: '100%',
@@ -1687,7 +1877,55 @@ export default function App() {
     document.documentElement.style.backgroundColor = rootBg;
     document.body.style.backgroundColor = rootBg;
     document.body.style.margin = '0';
+    document.documentElement.style.touchAction = 'manipulation';
+    document.body.style.touchAction = 'manipulation';
   }, [isDark]);
+
+  // Bloquear zoom automático en iOS Safari y sincronizar logo de inicio / favicon
+  useEffect(() => {
+    try {
+      let metaViewport = document.querySelector('meta[name="viewport"]');
+      if (!metaViewport) {
+        metaViewport = document.createElement('meta');
+        metaViewport.setAttribute('name', 'viewport');
+        document.head.appendChild(metaViewport);
+      }
+      metaViewport.setAttribute(
+        'content',
+        'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover'
+      );
+
+      const preventGesture = (ev) => ev.preventDefault();
+      document.addEventListener('gesturestart', preventGesture, { passive: false });
+      document.addEventListener('gesturechange', preventGesture, { passive: false });
+      document.addEventListener('gestureend', preventGesture, { passive: false });
+
+      const activeLogo = (data.shopLogo || '').trim() || '/logo-duban.png';
+      let appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
+      if (!appleIcon) {
+        appleIcon = document.createElement('link');
+        appleIcon.setAttribute('rel', 'apple-touch-icon');
+        document.head.appendChild(appleIcon);
+      }
+      appleIcon.setAttribute('href', activeLogo);
+
+      let favIcon = document.querySelector('link[rel="icon"]');
+      if (!favIcon) {
+        favIcon = document.createElement('link');
+        favIcon.setAttribute('rel', 'icon');
+        document.head.appendChild(favIcon);
+      }
+      favIcon.setAttribute('href', activeLogo);
+
+      return () => {
+        document.removeEventListener('gesturestart', preventGesture);
+        document.removeEventListener('gesturechange', preventGesture);
+        document.removeEventListener('gestureend', preventGesture);
+      };
+    } catch {
+      return undefined;
+    }
+  }, [data.shopLogo]);
 
   // Navegación
   const [activeTab, setActiveTab] = useState('reparaciones');
@@ -1930,13 +2168,14 @@ export default function App() {
     boxSizing: 'border-box',
     backgroundColor: theme.inputBg,
     border: `1px solid ${theme.border}`,
-    borderRadius: '10px',
-    padding: '10px 11px',
+    borderRadius: '11px',
+    padding: '10px 12px',
     color: theme.textPrimary,
-    fontSize: '13px',
+    fontSize: '16px',
     fontFamily: fontStack,
     outline: 'none',
-    transition: `border-color 0.2s ${iosEase}, background-color 0.25s ${iosEase}`,
+    touchAction: 'manipulation',
+    transition: `border-color 0.24s ${iosEase}, background-color 0.25s ${iosEase}, box-shadow 0.24s ${iosEase}`,
   };
 
   const handleSelectRoleMode = (role) => {
@@ -3505,22 +3744,7 @@ export default function App() {
           fontFamily: fontStack,
         }}
       >
-        <div
-          style={{
-            width: '44px',
-            height: '44px',
-            borderRadius: '14px',
-            background: theme.iconCircleBg,
-            color: '#FFFFFF',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontWeight: 800,
-            fontSize: '16px',
-          }}
-        >
-          DT
-        </div>
+        <BrandLogoMark logoSrc={data.shopLogo} size={52} borderRadius="15px" theme={theme} />
         <div style={{ fontSize: '13px', color: theme.textSecondary }}>Verificando acceso del taller...</div>
       </div>
     );
@@ -3558,23 +3782,7 @@ export default function App() {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '11px' }}>
-            <div
-              style={{
-                width: '42px',
-                height: '42px',
-                borderRadius: '13px',
-                background: theme.iconCircleBg,
-                color: '#FFFFFF',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontWeight: 800,
-                fontSize: '16px',
-                flexShrink: 0,
-              }}
-            >
-              DT
-            </div>
+            <BrandLogoMark logoSrc={data.shopLogo} size={46} borderRadius="13px" theme={theme} />
             <div>
               <div style={{ fontSize: '18px', fontWeight: 800 }}>Duban Taller</div>
               <div style={{ fontSize: '11.5px', color: theme.accentGreenText, fontWeight: 700 }}>
@@ -3772,11 +3980,28 @@ export default function App() {
           font-style: normal;
           font-display: swap;
         }
-        * {
+        html, body, * {
           font-family: ${fontStack};
+          touch-action: manipulation;
+          -webkit-tap-highlight-color: transparent;
+        }
+        input, select, textarea {
+          font-size: 16px !important;
+          touch-action: manipulation;
+        }
+        button {
+          touch-action: manipulation;
+          transition: transform 0.22s ${iosEase}, background-color 0.25s ${iosEase}, border-color 0.25s ${iosEase}, color 0.25s ${iosEase}, opacity 0.22s ${iosEase}, box-shadow 0.25s ${iosEase};
+        }
+        button:active, .ios-tap:active {
+          transform: scale(0.965);
         }
         @keyframes iosTabEnter {
-          from { opacity: 0; transform: translateY(10px) scale(0.99); }
+          from { opacity: 0; transform: translateY(8px) scale(0.992); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes iosChipStage {
+          from { opacity: 0; transform: translateY(6px) scale(0.985); }
           to { opacity: 1; transform: translateY(0) scale(1); }
         }
         @keyframes iosDrawerSlide {
@@ -3791,10 +4016,11 @@ export default function App() {
           from { opacity: 0; }
           to { opacity: 1; }
         }
-        .ios-screen-enter { animation: iosTabEnter 0.32s ${iosEase}; }
-        .ios-drawer-enter { animation: iosDrawerSlide 0.3s ${iosEase}; }
-        .ios-sheet-enter { animation: iosSheetSlide 0.34s ${iosEase}; }
-        .ios-backdrop-enter { animation: iosFadeBackdrop 0.25s ${iosEase}; }
+        .ios-screen-enter { animation: iosTabEnter 0.34s ${iosEase}; }
+        .ios-chip-stage { animation: iosChipStage 0.28s ${iosEase}; }
+        .ios-drawer-enter { animation: iosDrawerSlide 0.34s ${iosEase}; }
+        .ios-sheet-enter { animation: iosSheetSlide 0.36s ${iosEase}; }
+        .ios-backdrop-enter { animation: iosFadeBackdrop 0.26s ${iosEase}; }
         @media print {
           body * { visibility: hidden !important; }
           #dubante-invoice-sheet, #dubante-invoice-sheet * { visibility: visible !important; }
@@ -3871,22 +4097,7 @@ export default function App() {
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
-                <div
-                  style={{
-                    width: '34px',
-                    height: '34px',
-                    borderRadius: '10px',
-                    background: theme.iconCircleBg,
-                    color: '#FFFFFF',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontWeight: 800,
-                    fontSize: '14px',
-                  }}
-                >
-                  DT
-                </div>
+                <BrandLogoMark logoSrc={data.shopLogo} size={36} borderRadius="10px" theme={theme} />
                 <div>
                   <div style={{ fontSize: '15px', fontWeight: 800 }}>Duban Taller</div>
                   <div style={{ fontSize: '10.5px', color: theme.accentGreenText, fontWeight: 700 }}>
@@ -4044,9 +4255,10 @@ export default function App() {
               </svg>
             </button>
 
+            <BrandLogoMark logoSrc={data.shopLogo} size={36} borderRadius="10px" theme={theme} />
             <div>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px' }}>
-                <span style={{ fontSize: '17px', fontWeight: 800, letterSpacing: '-0.3px' }}>
+                <span style={{ fontSize: '16.5px', fontWeight: 800, letterSpacing: '-0.3px' }}>
                   {data.shopName || 'Dubante de celulares'}
                 </span>
                 <span style={{ fontSize: '10px', fontWeight: 600, color: theme.textMuted }}>
@@ -4664,7 +4876,7 @@ export default function App() {
                 <select
                   value={movBalanceFilter}
                   onChange={(e) => setMovBalanceFilter(e.target.value)}
-                  style={{ ...baseInputStyle, padding: '8px 9px', fontSize: '12px' }}
+                  style={{ ...baseInputStyle, padding: '8px 9px', fontSize: '16px' }}
                 >
                   <option value="todos">Todos los saldos</option>
                   <option value="con_saldo">Con saldo pendiente</option>
@@ -4674,7 +4886,7 @@ export default function App() {
                 <select
                   value={movDateFilter}
                   onChange={(e) => setMovDateFilter(e.target.value)}
-                  style={{ ...baseInputStyle, padding: '8px 9px', fontSize: '12px' }}
+                  style={{ ...baseInputStyle, padding: '8px 9px', fontSize: '16px' }}
                 >
                   <option value="todos">Cualquier fecha</option>
                   <option value="hoy">Solo hoy</option>
@@ -4687,7 +4899,7 @@ export default function App() {
                 <select
                   value={movStatusFilter}
                   onChange={(e) => setMovStatusFilter(e.target.value)}
-                  style={{ ...baseInputStyle, padding: '8px 9px', fontSize: '12px' }}
+                  style={{ ...baseInputStyle, padding: '8px 9px', fontSize: '16px' }}
                 >
                   <option value="todos">Todos los estados</option>
                   <option value="recibido">Recibido</option>
@@ -4702,7 +4914,7 @@ export default function App() {
                 <select
                   value={movSortOrder}
                   onChange={(e) => setMovSortOrder(e.target.value)}
-                  style={{ ...baseInputStyle, padding: '8px 9px', fontSize: '12px' }}
+                  style={{ ...baseInputStyle, padding: '8px 9px', fontSize: '16px' }}
                 >
                   <option value="activos_primero">Orden: Entregados al final</option>
                   <option value="recientes">Orden: Más recientes</option>
@@ -6980,6 +7192,58 @@ export default function App() {
                   theme={theme}
                 >
                   <div>
+                    <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '6px' }}>
+                      Logo del negocio (pantalla de inicio, cabecera e ícono)
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
+                      <BrandLogoMark logoSrc={data.shopLogo} size={46} borderRadius="12px" theme={theme} />
+                      <label
+                        className="ios-tap"
+                        style={{
+                          padding: '9px 12px',
+                          borderRadius: '10px',
+                          border: `1.5px solid ${theme.accentGreenBright}`,
+                          backgroundColor: theme.accentGreenSoft,
+                          color: theme.accentGreenText,
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Subir imagen del logo
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = (ev) => {
+                              const img = new Image();
+                              img.onload = () => {
+                                const canvas = document.createElement('canvas');
+                                const maxDim = 256;
+                                const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+                                canvas.width = Math.round(img.width * scale);
+                                canvas.height = Math.round(img.height * scale);
+                                const ctx = canvas.getContext('2d');
+                                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                                const dataUrl = canvas.toDataURL('image/png', 0.92);
+                                setData((prev) => ({ ...prev, shopLogo: dataUrl }));
+                                showToast('Logo actualizado y sincronizado');
+                              };
+                              img.src = String(ev.target?.result || '');
+                            };
+                            reader.readAsDataURL(file);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div>
                     <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
                       Nombre del negocio
                     </label>
@@ -7815,21 +8079,25 @@ export default function App() {
               </div>
 
               {repLockType === 'pin' && (
-                <input
-                  type="text"
-                  placeholder="Escribe el PIN o contraseña (Ej: 1044)"
-                  value={repPassword}
-                  onChange={(e) => setRepPassword(e.target.value)}
-                  style={baseInputStyle}
-                />
+                <div key="lock-pin-stage" className="ios-chip-stage">
+                  <input
+                    type="text"
+                    placeholder="Escribe el PIN o contraseña (Ej: 1044)"
+                    value={repPassword}
+                    onChange={(e) => setRepPassword(e.target.value)}
+                    style={baseInputStyle}
+                  />
+                </div>
               )}
 
               {repLockType === 'patron' && (
-                <PatternPadInput
-                  sequence={repPatternSeq}
-                  onChange={setRepPatternSeq}
-                  theme={theme}
-                />
+                <div key="lock-pattern-stage" className="ios-chip-stage">
+                  <PatternPadInput
+                    sequence={repPatternSeq}
+                    onChange={setRepPatternSeq}
+                    theme={theme}
+                  />
+                </div>
               )}
             </div>
 
