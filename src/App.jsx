@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-const APP_VERSION = 'v1.1.1';
+const APP_VERSION = 'v1.2.0';
 const STORAGE_KEY = 'dubante_celulares_persistent_data';
 const SYNC_ROW_ID = 'duban_taller_main_state';
 const ROLE_PREF_KEY = 'duban_taller_selected_role';
+const SESSION_USER_KEY = 'duban_taller_pin_session_v1';
 
 const SUPABASE_URL = 'https://qynuomrlffenkhcklhyu.supabase.co';
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_LNkULYrK7V6PVnhhIOzfeQ_-A1b9Doe';
@@ -16,23 +17,62 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   },
 });
 
-const WORKER_EMAILS = ['trabajador@dubantaller.com', 'trabajadores@dubantaller.com'];
+const INITIAL_APP_USERS = [
+  {
+    id: 'usr-dueno-1',
+    username: 'dueno',
+    displayName: 'Dueño Principal',
+    pin: '123456',
+    role: 'dueno',
+    active: true,
+    createdAt: '2026-12-06T00:00:00.000Z',
+  },
+  {
+    id: 'usr-trabajador-1',
+    username: 'trabajador',
+    displayName: 'Trabajador Taller',
+    pin: '654321',
+    role: 'trabajador',
+    active: true,
+    createdAt: '2026-12-06T00:00:00.000Z',
+  },
+];
 
-const resolveUserRole = (email, preferredRole = 'dueno') => {
-  const clean = String(email || '').trim().toLowerCase();
-  if (WORKER_EMAILS.includes(clean) || clean.startsWith('trabajador')) {
-    return 'trabajador';
+const sanitizeUsernameInput = (val) =>
+  String(val || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 24);
+
+const sanitizeSixDigitPin = (val) =>
+  String(val || '')
+    .replace(/[^0-9]/g, '')
+    .slice(0, 6);
+
+const resolveUserRole = (userOrEmail, preferredRole = 'dueno') => {
+  if (userOrEmail && typeof userOrEmail === 'object') {
+    if (userOrEmail.role === 'trabajador') return 'trabajador';
+    if (userOrEmail.role === 'dueno') return 'dueno';
   }
-  if (preferredRole === 'trabajador' && !clean) {
-    return 'trabajador';
-  }
+  const clean = String(
+    typeof userOrEmail === 'string' ? userOrEmail : userOrEmail?.username || userOrEmail?.email || ''
+  )
+    .trim()
+    .toLowerCase();
+  if (clean.startsWith('trabajador')) return 'trabajador';
+  if (preferredRole === 'trabajador' && !clean) return 'trabajador';
   return 'dueno';
 };
 
-const getActorLabel = (email, preferredRole = 'dueno') => {
-  const role = resolveUserRole(email, preferredRole);
-  if (role === 'trabajador') return 'Trabajador';
-  return 'Dueño';
+const getActorLabel = (userOrEmail, preferredRole = 'dueno') => {
+  const role = resolveUserRole(userOrEmail, preferredRole);
+  if (userOrEmail && typeof userOrEmail === 'object') {
+    const labelName = userOrEmail.displayName || userOrEmail.username;
+    if (labelName) {
+      return role === 'trabajador' ? `Trabajador (${labelName})` : `Dueño (${labelName})`;
+    }
+  }
+  return role === 'trabajador' ? 'Trabajador' : 'Dueño';
 };
 
 // Catálogo base organizado por Marca -> Línea / Serie numérica -> Modelos exactos
@@ -499,6 +539,7 @@ const DEFAULT_DATA = {
   heroSlots: ['pendingBalance', 'deliveredCount'],
   deviceCatalog: INITIAL_DEVICE_CATALOG,
   partPresets: INITIAL_PART_PRESETS,
+  appUsers: INITIAL_APP_USERS,
   nextOrderNumber: 1001,
   firstOpenedAt: null,
   lastBackupAt: null,
@@ -1380,6 +1421,10 @@ const normalizeStoredData = (parsed) => {
       Array.isArray(parsed?.partPresets) && parsed.partPresets.length > 0
         ? parsed.partPresets
         : INITIAL_PART_PRESETS,
+    appUsers:
+      Array.isArray(parsed?.appUsers) && parsed.appUsers.length > 0
+        ? parsed.appUsers
+        : INITIAL_APP_USERS,
     nextOrderNumber: Number(parsed?.nextOrderNumber) || 1001,
     firstOpenedAt: parsed?.firstOpenedAt || new Date().toISOString(),
     lastBackupAt: parsed?.lastBackupAt || null,
@@ -1388,9 +1433,16 @@ const normalizeStoredData = (parsed) => {
 };
 
 export default function App() {
-  // Estado de autenticación y sincronización en la nube
-  const [authLoading, setAuthLoading] = useState(true);
-  const [sessionUser, setSessionUser] = useState(null);
+  // Estado de autenticación por Usuario + PIN numérico de 6 dígitos y sincronización en Supabase
+  const [authLoading, setAuthLoading] = useState(false);
+  const [sessionUser, setSessionUser] = useState(() => {
+    try {
+      const raw = localStorage.getItem(SESSION_USER_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
   const [selectedRoleMode, setSelectedRoleMode] = useState(() => {
     try {
       const savedRole = localStorage.getItem(ROLE_PREF_KEY);
@@ -1399,19 +1451,27 @@ export default function App() {
       return 'dueno';
     }
   });
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPin, setLoginPin] = useState('');
   const [showLoginPass, setShowLoginPass] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [loginSubmitting, setLoginSubmitting] = useState(false);
   const [syncStatus, setSyncStatus] = useState('local'); // 'synced' | 'syncing' | 'offline' | 'local'
 
+  // Estados para crear/administrar usuarios dinámicos desde Configuración (sin editar código)
+  const [newAppUsername, setNewAppUsername] = useState('');
+  const [newAppDisplayName, setNewAppDisplayName] = useState('');
+  const [newAppPin, setNewAppPin] = useState('');
+  const [newAppRole, setNewAppRole] = useState('trabajador');
+  const [editingUserPinId, setEditingUserPinId] = useState(null);
+  const [editingUserPinVal, setEditingUserPinVal] = useState('');
+
   const isOwner = useMemo(
-    () => resolveUserRole(sessionUser?.email, selectedRoleMode) === 'dueno',
+    () => resolveUserRole(sessionUser, selectedRoleMode) === 'dueno',
     [sessionUser, selectedRoleMode]
   );
   const actorLabel = useMemo(
-    () => getActorLabel(sessionUser?.email, selectedRoleMode),
+    () => getActorLabel(sessionUser, selectedRoleMode),
     [sessionUser, selectedRoleMode]
   );
 
@@ -1428,32 +1488,9 @@ export default function App() {
   const skipNextCloudPushRef = useRef(false);
   const lastCloudUpdatedAtRef = useRef(data.updatedAt || null);
 
-  // Escuchar sesión de Supabase Auth
+  // Descargar estado inicial de la nube (incluye appUsers) incluso antes de iniciar sesión
+  // para que cualquier usuario creado desde otro dispositivo funcione al instante
   useEffect(() => {
-    let active = true;
-
-    supabase.auth.getSession().then(({ data: sessionData }) => {
-      if (!active) return;
-      const u = sessionData?.session?.user || null;
-      setSessionUser(u);
-      setAuthLoading(false);
-    });
-
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      const u = nextSession?.user || null;
-      setSessionUser(u);
-      setAuthLoading(false);
-    });
-
-    return () => {
-      active = false;
-      listener?.subscription?.unsubscribe();
-    };
-  }, []);
-
-  // Descargar estado inicial de la nube y suscribirse a cambios en tiempo real
-  useEffect(() => {
-    if (!sessionUser) return;
     let cancelled = false;
 
     const pullCloudState = async () => {
@@ -1538,17 +1575,15 @@ export default function App() {
       cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [sessionUser]);
+  }, []);
 
-  // Guardar en localStorage y empujar cambios a Supabase cuando hay sesión activa
+  // Guardar en localStorage y empujar cambios a Supabase automáticamente
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch (e) {
       console.error(e);
     }
-
-    if (!sessionUser) return;
 
     if (skipNextCloudPushRef.current) {
       skipNextCloudPushRef.current = false;
@@ -1578,7 +1613,7 @@ export default function App() {
     }, 350);
 
     return () => clearTimeout(pushTimer);
-  }, [data, sessionUser]);
+  }, [data]);
 
   const [systemPrefersDark, setSystemPrefersDark] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia
@@ -1887,41 +1922,78 @@ export default function App() {
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
     setLoginError('');
-    const cleanEmail = loginEmail.trim().toLowerCase();
-    const cleanPass = loginPassword.trim();
+    const cleanUser = sanitizeUsernameInput(loginUsername);
+    const cleanPin = sanitizeSixDigitPin(loginPin);
 
-    if (!cleanEmail || !cleanPass) {
-      setLoginError('Escribe tu correo y contraseña.');
+    if (!cleanUser) {
+      setLoginError('Escribe tu usuario.');
+      return;
+    }
+    if (cleanPin.length !== 6) {
+      setLoginError('La contraseña / PIN debe tener exactamente 6 dígitos numéricos.');
       return;
     }
 
     setLoginSubmitting(true);
     try {
-      const { data: authData, error } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
-        password: cleanPass,
-      });
+      // Consultar la lista más reciente de usuarios en la nube antes de validar
+      let latestUsers = Array.isArray(data.appUsers) && data.appUsers.length > 0
+        ? data.appUsers
+        : INITIAL_APP_USERS;
 
-      if (error) {
-        const rawMsg = String(error.message || '').toLowerCase();
-        if (rawMsg.includes('email not confirmed')) {
-          setLoginError(
-            'El usuario no tiene confirmado el correo en Supabase. Al crearlo, marca "Auto Confirm User".'
-          );
-        } else if (rawMsg.includes('invalid login credentials')) {
-          setLoginError(
-            'Correo o contraseña no coinciden con el usuario creado en Supabase.'
-          );
-        } else {
-          setLoginError(`Error de acceso: ${error.message}`);
+      try {
+        const { data: row } = await supabase
+          .from('taller_sync')
+          .select('data')
+          .eq('id', SYNC_ROW_ID)
+          .maybeSingle();
+        if (row?.data?.appUsers && Array.isArray(row.data.appUsers) && row.data.appUsers.length > 0) {
+          latestUsers = row.data.appUsers;
+          const remoteNorm = normalizeStoredData(row.data);
+          skipNextCloudPushRef.current = true;
+          lastCloudUpdatedAtRef.current = remoteNorm.updatedAt || new Date().toISOString();
+          setData(remoteNorm);
         }
-      } else if (authData?.user) {
-        setSessionUser(authData.user);
-        setLoginPassword('');
-        showToast(`Sesión iniciada (${getActorLabel(authData.user.email, selectedRoleMode)})`);
+      } catch {
+        // Si no hay conexión, valida con la lista local sincronizada
       }
-    } catch {
-      setLoginError('No se pudo conectar con Supabase. Revisa tu conexión a internet.');
+
+      const matched = latestUsers.find(
+        (u) =>
+          u.active !== false &&
+          sanitizeUsernameInput(u.username) === cleanUser &&
+          sanitizeSixDigitPin(u.pin) === cleanPin
+      );
+
+      if (!matched) {
+        setLoginError('Usuario o PIN numérico de 6 dígitos incorrecto.');
+        return;
+      }
+
+      if (matched.role !== selectedRoleMode) {
+        setLoginError(
+          `Este usuario pertenece al acceso "${matched.role === 'dueno' ? 'Dueño' : 'Trabajador'}". Selecciónalo arriba.`
+        );
+        return;
+      }
+
+      const nextSession = {
+        id: matched.id,
+        username: matched.username,
+        displayName: matched.displayName || matched.username,
+        role: matched.role,
+        loggedAt: new Date().toISOString(),
+      };
+
+      try {
+        localStorage.setItem(SESSION_USER_KEY, JSON.stringify(nextSession));
+      } catch {
+        // Ignorar
+      }
+
+      setSessionUser(nextSession);
+      setLoginPin('');
+      showToast(`Sesión iniciada (${getActorLabel(nextSession, matched.role)})`);
     } finally {
       setLoginSubmitting(false);
     }
@@ -1929,9 +2001,110 @@ export default function App() {
 
   const handleLogout = async () => {
     setDrawerOpen(false);
-    await supabase.auth.signOut();
+    try {
+      localStorage.removeItem(SESSION_USER_KEY);
+    } catch {
+      // Ignorar
+    }
     setSessionUser(null);
     showToast('Sesión cerrada');
+  };
+
+  // --- Administración de Usuarios y PIN de 6 dígitos (sincronizado en nube sin tocar código) ---
+  const handleAddAppUser = (e) => {
+    e.preventDefault();
+    if (!isOwner) return;
+    const cleanUser = sanitizeUsernameInput(newAppUsername);
+    const cleanPin = sanitizeSixDigitPin(newAppPin);
+    const cleanName = newAppDisplayName.trim() || cleanUser;
+
+    if (!cleanUser || cleanUser.length < 2) {
+      showToast('Escribe un usuario válido (mínimo 2 caracteres)');
+      return;
+    }
+    if (cleanPin.length !== 6) {
+      showToast('El PIN debe tener exactamente 6 números');
+      return;
+    }
+    const existingList = Array.isArray(data.appUsers) ? data.appUsers : INITIAL_APP_USERS;
+    if (existingList.some((u) => sanitizeUsernameInput(u.username) === cleanUser)) {
+      showToast('Ese usuario ya existe');
+      return;
+    }
+
+    const createdUser = {
+      id: `usr-${Date.now()}`,
+      username: cleanUser,
+      displayName: cleanName,
+      pin: cleanPin,
+      role: newAppRole === 'dueno' ? 'dueno' : 'trabajador',
+      active: true,
+      createdAt: new Date().toISOString(),
+    };
+
+    setData((prev) => ({
+      ...prev,
+      appUsers: [...(Array.isArray(prev.appUsers) ? prev.appUsers : INITIAL_APP_USERS), createdUser],
+    }));
+
+    setNewAppUsername('');
+    setNewAppDisplayName('');
+    setNewAppPin('');
+    setNewAppRole('trabajador');
+    showToast(`Usuario "${createdUser.username}" creado y sincronizado`);
+  };
+
+  const handleSaveEditedUserPin = (userId) => {
+    if (!isOwner) return;
+    const cleanPin = sanitizeSixDigitPin(editingUserPinVal);
+    if (cleanPin.length !== 6) {
+      showToast('El nuevo PIN debe tener 6 números');
+      return;
+    }
+    setData((prev) => ({
+      ...prev,
+      appUsers: (prev.appUsers || INITIAL_APP_USERS).map((u) =>
+        u.id === userId ? { ...u, pin: cleanPin } : u
+      ),
+    }));
+    setEditingUserPinId(null);
+    setEditingUserPinVal('');
+    showToast('PIN actualizado y sincronizado');
+  };
+
+  const handleToggleAppUserActive = (userId) => {
+    if (!isOwner) return;
+    const list = data.appUsers || INITIAL_APP_USERS;
+    const target = list.find((u) => u.id === userId);
+    if (!target) return;
+    const activeOwners = list.filter((u) => u.role === 'dueno' && u.active !== false);
+    if (target.role === 'dueno' && target.active !== false && activeOwners.length <= 1) {
+      showToast('Debe quedar al menos un Dueño activo');
+      return;
+    }
+    setData((prev) => ({
+      ...prev,
+      appUsers: (prev.appUsers || INITIAL_APP_USERS).map((u) =>
+        u.id === userId ? { ...u, active: u.active === false ? true : false } : u
+      ),
+    }));
+  };
+
+  const handleDeleteAppUser = (userId) => {
+    if (!isOwner) return;
+    const list = data.appUsers || INITIAL_APP_USERS;
+    const target = list.find((u) => u.id === userId);
+    if (!target) return;
+    const activeOwners = list.filter((u) => u.role === 'dueno' && u.active !== false);
+    if (target.role === 'dueno' && activeOwners.length <= 1) {
+      showToast('No puedes eliminar el único Dueño');
+      return;
+    }
+    setData((prev) => ({
+      ...prev,
+      appUsers: (prev.appUsers || INITIAL_APP_USERS).filter((u) => u.id !== userId),
+    }));
+    showToast('Usuario eliminado');
   };
 
   const renderMoney = (val) => (hideAmounts ? '••••••' : formatMoney(val));
@@ -3305,7 +3478,7 @@ export default function App() {
     );
   }
 
-  // --- Pantalla de Inicio de Sesión: solo Dueño y Trabajador + correo libre ---
+  // --- Pantalla de Inicio de Sesión: Usuario + PIN numérico de 6 dígitos ---
   if (!sessionUser) {
     return (
       <div
@@ -3357,13 +3530,13 @@ export default function App() {
             <div>
               <div style={{ fontSize: '18px', fontWeight: 800 }}>Duban Taller</div>
               <div style={{ fontSize: '11.5px', color: theme.accentGreenText, fontWeight: 700 }}>
-                Acceso protegido • {APP_VERSION}
+                Acceso con usuario y PIN • {APP_VERSION}
               </div>
             </div>
           </div>
 
           <div style={{ fontSize: '12px', color: theme.textSecondary, lineHeight: 1.45 }}>
-            Elige tu acceso e ingresa tu correo y contraseña.
+            Elige tu acceso e ingresa tu usuario y clave numérica de 6 dígitos.
           </div>
 
           {/* Solo Dueño y Trabajador */}
@@ -3429,16 +3602,17 @@ export default function App() {
 
           <div>
             <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
-              Correo electrónico
+              Usuario
             </label>
             <input
-              type="email"
+              type="text"
+              autoComplete="username"
               autoCapitalize="none"
               autoCorrect="off"
-              placeholder="Escribe el correo registrado"
-              value={loginEmail}
+              placeholder={selectedRoleMode === 'dueno' ? 'Ej: dueno' : 'Ej: trabajador'}
+              value={loginUsername}
               onChange={(e) => {
-                setLoginEmail(e.target.value);
+                setLoginUsername(sanitizeUsernameInput(e.target.value));
                 if (loginError) setLoginError('');
               }}
               style={baseInputStyle}
@@ -3446,21 +3620,34 @@ export default function App() {
           </div>
 
           <div>
-            <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
-              Contraseña
-            </label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+              <label style={{ fontSize: '11px', color: theme.textSecondary }}>
+                Contraseña (PIN de 6 números)
+              </label>
+              <span style={{ fontSize: '10.5px', color: theme.accentGreenText, fontWeight: 700 }}>
+                {loginPin.length}/6
+              </span>
+            </div>
             <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
               <input
                 type={showLoginPass ? 'text' : 'password'}
-                autoCapitalize="none"
-                autoCorrect="off"
-                placeholder="Escribe tu contraseña"
-                value={loginPassword}
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={6}
+                autoComplete="current-password"
+                placeholder="••••••"
+                value={loginPin}
                 onChange={(e) => {
-                  setLoginPassword(e.target.value);
+                  setLoginPin(sanitizeSixDigitPin(e.target.value));
                   if (loginError) setLoginError('');
                 }}
-                style={{ ...baseInputStyle, paddingRight: '62px' }}
+                style={{
+                  ...baseInputStyle,
+                  paddingRight: '62px',
+                  fontSize: '17px',
+                  letterSpacing: '5px',
+                  fontWeight: 800,
+                }}
               />
               <button
                 type="button"
@@ -3498,7 +3685,7 @@ export default function App() {
               marginTop: '4px',
             }}
           >
-            {loginSubmitting ? 'Entrando...' : 'Iniciar sesión'}
+            {loginSubmitting ? 'Verificando...' : 'Iniciar sesión'}
           </button>
         </form>
       </div>
@@ -3685,7 +3872,7 @@ export default function App() {
                 marginBottom: '4px',
               }}
             >
-              {sessionUser?.email} •{' '}
+              @{sessionUser?.username} •{' '}
               <span style={{ color: syncStatus === 'synced' ? theme.success : theme.warning, fontWeight: 700 }}>
                 {syncStatus === 'synced'
                   ? 'Nube sincronizada'
@@ -6024,10 +6211,10 @@ export default function App() {
               </button>
             </div>
 
-            {/* 1. Sesión y perfil (abierto por defecto) */}
+            {/* 1. Sesión, Usuarios y PIN de 6 dígitos (abierto por defecto) */}
             <CollapsibleSection
-              title={isOwner ? 'Cuenta y perfil' : 'Trabajador / Sesión'}
-              subtitle={sessionUser?.email || actorLabel}
+              title={isOwner ? 'Trabajador, usuarios y PIN (6 números)' : 'Trabajador / Sesión'}
+              subtitle={`Usuario activo: @${sessionUser?.username || ''}`}
               isOpen={openCfgSections.cuenta}
               onToggle={() => toggleCfgSection('cuenta')}
               theme={theme}
@@ -6038,7 +6225,7 @@ export default function App() {
                     {actorLabel}
                   </div>
                   <div style={{ fontSize: '11.5px', color: theme.textSecondary }}>
-                    {sessionUser?.email}
+                    Usuario: @{sessionUser?.username}
                   </div>
                 </div>
                 <button
@@ -6058,6 +6245,205 @@ export default function App() {
                   Cerrar sesión
                 </button>
               </div>
+
+              {isOwner && (
+                <div
+                  style={{
+                    borderTop: `1px solid ${theme.border}`,
+                    paddingTop: '12px',
+                    marginTop: '4px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '9px',
+                  }}
+                >
+                  <div style={{ fontSize: '12px', fontWeight: 800, color: theme.textPrimary }}>
+                    Crear usuario nuevo (sincronizado al instante, sin tocar código):
+                  </div>
+
+                  <form onSubmit={handleAddAppUser} style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '7px' }}>
+                      <input
+                        type="text"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        placeholder="Usuario (ej: tecnico1)"
+                        value={newAppUsername}
+                        onChange={(e) => setNewAppUsername(sanitizeUsernameInput(e.target.value))}
+                        style={baseInputStyle}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Nombre (ej: Carlos)"
+                        value={newAppDisplayName}
+                        onChange={(e) => setNewAppDisplayName(e.target.value)}
+                        style={baseInputStyle}
+                      />
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '7px' }}>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        maxLength={6}
+                        placeholder="PIN 6 números"
+                        value={newAppPin}
+                        onChange={(e) => setNewAppPin(sanitizeSixDigitPin(e.target.value))}
+                        style={{ ...baseInputStyle, fontWeight: 800, letterSpacing: '3px' }}
+                      />
+                      <select
+                        value={newAppRole}
+                        onChange={(e) => setNewAppRole(e.target.value)}
+                        style={baseInputStyle}
+                      >
+                        <option value="trabajador">Trabajador</option>
+                        <option value="dueno">Dueño</option>
+                      </select>
+                    </div>
+
+                    <button
+                      type="submit"
+                      style={{
+                        width: '100%',
+                        padding: '10px',
+                        borderRadius: '10px',
+                        border: 'none',
+                        backgroundColor: theme.accentGreen,
+                        color: '#FFFFFF',
+                        fontSize: '12.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      + Guardar usuario y sincronizar
+                    </button>
+                  </form>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '2px' }}>
+                    {(data.appUsers || INITIAL_APP_USERS).map((u) => (
+                      <div
+                        key={u.id}
+                        style={{
+                          backgroundColor: theme.cardSubtle,
+                          border: `1px solid ${theme.border}`,
+                          borderRadius: '11px',
+                          padding: '9px 10px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '6px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                          <div>
+                            <div style={{ fontSize: '12.5px', fontWeight: 800 }}>
+                              @{u.username}{' '}
+                              <span style={{ fontSize: '11px', color: theme.accentGreenText }}>
+                                ({u.role === 'dueno' ? 'Dueño' : 'Trabajador'})
+                              </span>
+                            </div>
+                            <div style={{ fontSize: '11px', color: theme.textSecondary }}>
+                              {u.displayName || u.username} • PIN: <strong>{u.pin}</strong>
+                              {u.active === false ? ' • Pausado' : ''}
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (editingUserPinId === u.id) {
+                                  setEditingUserPinId(null);
+                                  setEditingUserPinVal('');
+                                } else {
+                                  setEditingUserPinId(u.id);
+                                  setEditingUserPinVal(u.pin || '');
+                                }
+                              }}
+                              style={{
+                                padding: '5px 8px',
+                                borderRadius: '8px',
+                                border: `1px solid ${theme.accentGreenBright}`,
+                                backgroundColor: theme.accentGreenSoft,
+                                color: theme.accentGreenText,
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              PIN
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleAppUserActive(u.id)}
+                              style={{
+                                padding: '5px 8px',
+                                borderRadius: '8px',
+                                border: `1px solid ${theme.border}`,
+                                backgroundColor: theme.inputBg,
+                                color: theme.textSecondary,
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {u.active === false ? 'Activar' : 'Pausar'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteAppUser(u.id)}
+                              style={{
+                                padding: '5px 8px',
+                                borderRadius: '8px',
+                                border: 'none',
+                                backgroundColor: theme.dangerBg,
+                                color: theme.danger,
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+
+                        {editingUserPinId === u.id && (
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              pattern="[0-9]*"
+                              maxLength={6}
+                              placeholder="Nuevo PIN 6 dígitos"
+                              value={editingUserPinVal}
+                              onChange={(e) => setEditingUserPinVal(sanitizeSixDigitPin(e.target.value))}
+                              style={{ ...baseInputStyle, padding: '7px 9px', fontWeight: 800, letterSpacing: '3px' }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveEditedUserPin(u.id)}
+                              style={{
+                                padding: '7px 11px',
+                                borderRadius: '9px',
+                                border: 'none',
+                                backgroundColor: theme.accentGreen,
+                                color: '#FFFFFF',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              Guardar PIN
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </CollapsibleSection>
 
             {/* 2. Apariencia (abierto por defecto) */}
@@ -8402,6 +8788,7 @@ export default function App() {
                 onClick={() => {
                   const fresh = {
                     ...DEFAULT_DATA,
+                    appUsers: Array.isArray(data.appUsers) && data.appUsers.length > 0 ? data.appUsers : INITIAL_APP_USERS,
                     firstOpenedAt: new Date().toISOString(),
                     updatedAt: new Date().toISOString(),
                   };
