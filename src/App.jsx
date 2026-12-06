@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-const APP_VERSION = 'v1.3.3';
+const APP_VERSION = 'v1.3.4';
 const STORAGE_KEY = 'dubante_celulares_persistent_data';
 const SYNC_ROW_ID = 'duban_taller_main_state';
 const ROLE_PREF_KEY = 'duban_taller_selected_role';
@@ -902,16 +902,24 @@ const HierarchicalCatalogPicker = ({
   partPresets,
   showPartSelector = true,
   storageTags = false,
+  includeSupplies = false,
   onSelectResult,
   theme,
 }) => {
+  const filteredCatalog = useMemo(
+    () =>
+      (catalog || []).filter((b) =>
+        includeSupplies ? true : b.id !== 'insumos_taller' && !String(b.name || '').toLowerCase().includes('insumo')
+      ),
+    [catalog, includeSupplies]
+  );
   const [selectedBrandId, setSelectedBrandId] = useState('');
   const [selectedSeriesId, setSelectedSeriesId] = useState('');
   const [selectedModel, setSelectedModel] = useState('');
   const [selectedPart, setSelectedPart] = useState('');
 
   const selectedBrand = useMemo(
-    () => (catalog || []).find((b) => b.id === selectedBrandId) || null,
+    () => filteredCatalog.find((b) => b.id === selectedBrandId) || null,
     [catalog, selectedBrandId]
   );
 
@@ -1046,7 +1054,7 @@ const HierarchicalCatalogPicker = ({
 
       {!selectedBrand && (
         <div key="stage-brands" className="ios-chip-stage" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-          {(catalog || []).map((brand) => (
+          {filteredCatalog.map((brand) => (
             <button
               key={brand.id}
               type="button"
@@ -5351,6 +5359,7 @@ export default function App() {
                     catalog={data.deviceCatalog}
                     partPresets={data.partPresets}
                     showPartSelector={true}
+                    includeSupplies={true}
                     onSelectResult={(composedText) => {
                       setOrderItemName(composedText);
                       if (orderFormError) setOrderFormError('');
