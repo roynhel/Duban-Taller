@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-const APP_VERSION = 'v1.2.0';
+const APP_VERSION = 'v1.2.2';
 const STORAGE_KEY = 'dubante_celulares_persistent_data';
 const SYNC_ROW_ID = 'duban_taller_main_state';
 const ROLE_PREF_KEY = 'duban_taller_selected_role';
@@ -1488,12 +1488,36 @@ export default function App() {
   const skipNextCloudPushRef = useRef(false);
   const lastCloudUpdatedAtRef = useRef(data.updatedAt || null);
 
-  // Descargar estado inicial de la nube (incluye appUsers) incluso antes de iniciar sesión
-  // para que cualquier usuario creado desde otro dispositivo funcione al instante
+  const isInitialMountRef = useRef(true);
+
+  const applyRemoteRowIfNewer = useCallback((row, forceAccept = false) => {
+    if (!row || !row.data || typeof row.data !== 'object') return false;
+    const hasKeys = Object.keys(row.data).length > 0;
+    if (!hasKeys) return false;
+
+    const remoteNormalized = normalizeStoredData(row.data);
+    const remoteStamp = remoteNormalized.updatedAt || row.updated_at || '';
+    const remoteTs = new Date(remoteStamp || 0).getTime();
+    const localTs = new Date(lastCloudUpdatedAtRef.current || 0).getTime();
+
+    if (
+      forceAccept ||
+      !lastCloudUpdatedAtRef.current ||
+      (remoteStamp && remoteStamp !== lastCloudUpdatedAtRef.current && remoteTs >= localTs - 120000)
+    ) {
+      skipNextCloudPushRef.current = true;
+      lastCloudUpdatedAtRef.current = remoteStamp || new Date().toISOString();
+      setData(remoteNormalized);
+      return true;
+    }
+    return false;
+  }, []);
+
+  // Sincronización multi-dispositivo: descarga inicial, Realtime, foco de ventana y refresco periódico
   useEffect(() => {
     let cancelled = false;
 
-    const pullCloudState = async () => {
+    const pullCloudState = async (isFirstLoad = false) => {
       setSyncStatus('syncing');
       try {
         const { data: row, error } = await supabase
@@ -1508,18 +1532,10 @@ export default function App() {
           return;
         }
 
-        if (row && row.data && typeof row.data === 'object') {
-          const remoteNormalized = normalizeStoredData(row.data);
-          const remoteTs = new Date(remoteNormalized.updatedAt || row.updated_at || 0).getTime();
-          const localTs = new Date(lastCloudUpdatedAtRef.current || data.updatedAt || 0).getTime();
-
-          if (remoteTs >= localTs) {
-            skipNextCloudPushRef.current = true;
-            lastCloudUpdatedAtRef.current = remoteNormalized.updatedAt || row.updated_at || new Date().toISOString();
-            setData(remoteNormalized);
-          }
+        if (row && row.data && typeof row.data === 'object' && Object.keys(row.data).length > 0) {
+          applyRemoteRowIfNewer(row, isFirstLoad);
           setSyncStatus('synced');
-        } else {
+        } else if (sessionUser) {
           const initialPayload = {
             ...data,
             updatedAt: data.updatedAt || new Date().toISOString(),
@@ -1533,13 +1549,27 @@ export default function App() {
               updated_at: initialPayload.updatedAt,
             });
           setSyncStatus(upErr ? 'offline' : 'synced');
+        } else {
+          setSyncStatus('synced');
         }
       } catch {
         if (!cancelled) setSyncStatus('offline');
       }
     };
 
-    pullCloudState();
+    pullCloudState(true);
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        pullCloudState(false);
+      }
+    };
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+
+    const pollInterval = setInterval(() => {
+      pullCloudState(false);
+    }, 4000);
 
     const channel = supabase
       .channel('taller-sync-realtime')
@@ -1552,19 +1582,9 @@ export default function App() {
           filter: `id=eq.${SYNC_ROW_ID}`,
         },
         (payload) => {
-          const incomingData = payload?.new?.data;
-          if (!incomingData || typeof incomingData !== 'object') return;
-          const incomingNormalized = normalizeStoredData(incomingData);
-          const incomingTs = new Date(
-            incomingNormalized.updatedAt || payload?.new?.updated_at || 0
-          ).getTime();
-          const knownTs = new Date(lastCloudUpdatedAtRef.current || 0).getTime();
-
-          if (incomingTs > knownTs) {
-            skipNextCloudPushRef.current = true;
-            lastCloudUpdatedAtRef.current =
-              incomingNormalized.updatedAt || payload?.new?.updated_at || new Date().toISOString();
-            setData(incomingNormalized);
+          if (cancelled) return;
+          if (payload?.new) {
+            applyRemoteRowIfNewer(payload.new, false);
             setSyncStatus('synced');
           }
         }
@@ -1573,17 +1593,27 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      clearInterval(pollInterval);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [applyRemoteRowIfNewer, sessionUser]);
 
-  // Guardar en localStorage y empujar cambios a Supabase automáticamente
+  // Guardar en localStorage y empujar cambios a Supabase automáticamente solo cuando hay sesión activa
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch (e) {
       console.error(e);
     }
+
+    if (isInitialMountRef.current) {
+      isInitialMountRef.current = false;
+      return;
+    }
+
+    if (!sessionUser) return;
 
     if (skipNextCloudPushRef.current) {
       skipNextCloudPushRef.current = false;
@@ -1613,7 +1643,7 @@ export default function App() {
     }, 350);
 
     return () => clearTimeout(pushTimer);
-  }, [data]);
+  }, [data, sessionUser]);
 
   const [systemPrefersDark, setSystemPrefersDark] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia
@@ -1936,26 +1966,35 @@ export default function App() {
 
     setLoginSubmitting(true);
     try {
-      // Consultar la lista más reciente de usuarios en la nube antes de validar
       let latestUsers = Array.isArray(data.appUsers) && data.appUsers.length > 0
         ? data.appUsers
         : INITIAL_APP_USERS;
 
+      let cloudFetchError = null;
       try {
-        const { data: row } = await supabase
+        const { data: row, error } = await supabase
           .from('taller_sync')
-          .select('data')
+          .select('id, data, updated_at')
           .eq('id', SYNC_ROW_ID)
           .maybeSingle();
-        if (row?.data?.appUsers && Array.isArray(row.data.appUsers) && row.data.appUsers.length > 0) {
-          latestUsers = row.data.appUsers;
+
+        if (error) {
+          cloudFetchError = error.message || 'Error de conexión con Supabase';
+          setSyncStatus('offline');
+        } else if (row && row.data && typeof row.data === 'object') {
           const remoteNorm = normalizeStoredData(row.data);
+          if (Array.isArray(remoteNorm.appUsers) && remoteNorm.appUsers.length > 0) {
+            latestUsers = remoteNorm.appUsers;
+          }
           skipNextCloudPushRef.current = true;
-          lastCloudUpdatedAtRef.current = remoteNorm.updatedAt || new Date().toISOString();
+          lastCloudUpdatedAtRef.current =
+            remoteNorm.updatedAt || row.updated_at || new Date().toISOString();
           setData(remoteNorm);
+          setSyncStatus('synced');
         }
       } catch {
-        // Si no hay conexión, valida con la lista local sincronizada
+        cloudFetchError = 'Sin conexión con la nube';
+        setSyncStatus('offline');
       }
 
       const matched = latestUsers.find(
@@ -1966,22 +2005,31 @@ export default function App() {
       );
 
       if (!matched) {
-        setLoginError('Usuario o PIN numérico de 6 dígitos incorrecto.');
+        if (cloudFetchError) {
+          setLoginError(
+            `No se pudo verificar en la nube (${cloudFetchError}). Revisa las políticas de "taller_sync" en Supabase o usa un usuario ya guardado.`
+          );
+        } else {
+          setLoginError(
+            `Usuario "${cleanUser}" o PIN de 6 dígitos no coincide en este dispositivo ni en la nube.`
+          );
+        }
         return;
       }
 
-      if (matched.role !== selectedRoleMode) {
-        setLoginError(
-          `Este usuario pertenece al acceso "${matched.role === 'dueno' ? 'Dueño' : 'Trabajador'}". Selecciónalo arriba.`
-        );
-        return;
+      const resolvedRole = matched.role === 'trabajador' ? 'trabajador' : 'dueno';
+      setSelectedRoleMode(resolvedRole);
+      try {
+        localStorage.setItem(ROLE_PREF_KEY, resolvedRole);
+      } catch {
+        // Ignorar
       }
 
       const nextSession = {
         id: matched.id,
         username: matched.username,
         displayName: matched.displayName || matched.username,
-        role: matched.role,
+        role: resolvedRole,
         loggedAt: new Date().toISOString(),
       };
 
@@ -1993,7 +2041,7 @@ export default function App() {
 
       setSessionUser(nextSession);
       setLoginPin('');
-      showToast(`Sesión iniciada (${getActorLabel(nextSession, matched.role)})`);
+      showToast(`Sesión iniciada (${getActorLabel(nextSession, resolvedRole)})`);
     } finally {
       setLoginSubmitting(false);
     }
