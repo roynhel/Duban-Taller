@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-const APP_VERSION = 'v1.3.0';
+const APP_VERSION = 'v1.3.1';
 const STORAGE_KEY = 'dubante_celulares_persistent_data';
 const SYNC_ROW_ID = 'duban_taller_main_state';
 const ROLE_PREF_KEY = 'duban_taller_selected_role';
@@ -623,16 +623,26 @@ const getRemainingWarrantyDays = (rep) => {
   return Math.max(0, 20 - elapsedDays);
 };
 
-// Emblema / Logo del taller (usa /logo-duban.png o logo subido en Configuración, con respaldo elegante)
+// Emblema / Logo del taller (soporta PNG/JPG en public/ o logo subido en Configuración)
 const BrandLogoMark = ({ logoSrc, size = 40, borderRadius = '12px', theme }) => {
-  const [imgFailed, setImgFailed] = useState(false);
-  const resolvedSrc = (logoSrc || '').trim() || '/logo-duban.png';
+  const candidateSources = useMemo(() => {
+    const custom = (logoSrc || '').trim();
+    const defaults = ['/logo-duban.png', '/logo-duban.png.jpg', '/logo-duban.jpg'];
+    if (custom && custom !== '/logo-duban.png') {
+      return [custom, ...defaults];
+    }
+    return defaults;
+  }, [logoSrc]);
+
+  const [srcIndex, setSrcIndex] = useState(0);
 
   useEffect(() => {
-    setImgFailed(false);
-  }, [resolvedSrc]);
+    setSrcIndex(0);
+  }, [candidateSources]);
 
-  if (!imgFailed) {
+  const activeSrc = candidateSources[srcIndex] || null;
+
+  if (activeSrc) {
     return (
       <div
         style={{
@@ -650,9 +660,9 @@ const BrandLogoMark = ({ logoSrc, size = 40, borderRadius = '12px', theme }) => 
         }}
       >
         <img
-          src={resolvedSrc}
+          src={activeSrc}
           alt="Logo Duban Taller"
-          onError={() => setImgFailed(true)}
+          onError={() => setSrcIndex((idx) => idx + 1)}
           style={{
             width: '100%',
             height: '100%',
