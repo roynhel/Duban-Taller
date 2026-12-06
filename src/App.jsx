@@ -1,0 +1,8564 @@
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { createClient } from '@supabase/supabase-js';
+
+const APP_VERSION = 'v1.1.1';
+const STORAGE_KEY = 'dubante_celulares_persistent_data';
+const SYNC_ROW_ID = 'duban_taller_main_state';
+const ROLE_PREF_KEY = 'duban_taller_selected_role';
+
+const SUPABASE_URL = 'https://qynuomrlffenkhcklhyu.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_LNkULYrK7V6PVnhhIOzfeQ_-A1b9Doe';
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+  },
+});
+
+const WORKER_EMAILS = ['trabajador@dubantaller.com', 'trabajadores@dubantaller.com'];
+
+const resolveUserRole = (email, preferredRole = 'dueno') => {
+  const clean = String(email || '').trim().toLowerCase();
+  if (WORKER_EMAILS.includes(clean) || clean.startsWith('trabajador')) {
+    return 'trabajador';
+  }
+  if (preferredRole === 'trabajador' && !clean) {
+    return 'trabajador';
+  }
+  return 'dueno';
+};
+
+const getActorLabel = (email, preferredRole = 'dueno') => {
+  const role = resolveUserRole(email, preferredRole);
+  if (role === 'trabajador') return 'Trabajador';
+  return 'Dueño';
+};
+
+// Catálogo base organizado por Marca -> Línea / Serie numérica -> Modelos exactos
+const INITIAL_DEVICE_CATALOG = [
+  {
+    id: 'iphone',
+    name: 'iPhone',
+    series: [
+      {
+        id: 'iphone_6_7_8',
+        name: 'Línea 6 / 7 / 8 / SE',
+        models: [
+          'iPhone 6',
+          'iPhone 6s',
+          'iPhone 6s Plus',
+          'iPhone 7',
+          'iPhone 7 Plus',
+          'iPhone 8',
+          'iPhone 8 Plus',
+          'iPhone SE',
+        ],
+      },
+      {
+        id: 'iphone_x',
+        name: 'Línea X / XR / XS',
+        models: ['iPhone X', 'iPhone XR', 'iPhone XS', 'iPhone XS Max'],
+      },
+      {
+        id: 'iphone_11',
+        name: 'Línea 11',
+        models: ['iPhone 11', 'iPhone 11 Pro', 'iPhone 11 Pro Max'],
+      },
+      {
+        id: 'iphone_12',
+        name: 'Línea 12',
+        models: ['iPhone 12', 'iPhone 12 mini', 'iPhone 12 Pro', 'iPhone 12 Pro Max'],
+      },
+      {
+        id: 'iphone_13',
+        name: 'Línea 13',
+        models: ['iPhone 13', 'iPhone 13 mini', 'iPhone 13 Pro', 'iPhone 13 Pro Max'],
+      },
+      {
+        id: 'iphone_14',
+        name: 'Línea 14',
+        models: ['iPhone 14', 'iPhone 14 Plus', 'iPhone 14 Pro', 'iPhone 14 Pro Max'],
+      },
+      {
+        id: 'iphone_15',
+        name: 'Línea 15',
+        models: ['iPhone 15', 'iPhone 15 Plus', 'iPhone 15 Pro', 'iPhone 15 Pro Max'],
+      },
+      {
+        id: 'iphone_16',
+        name: 'Línea 16',
+        models: ['iPhone 16', 'iPhone 16 Plus', 'iPhone 16 Pro', 'iPhone 16 Pro Max'],
+      },
+      {
+        id: 'iphone_17_18',
+        name: 'Línea 17 / 18',
+        models: [
+          'iPhone 17',
+          'iPhone 17 Pro',
+          'iPhone 17 Pro Max',
+          'iPhone 18 Pro',
+          'iPhone 18 Pro Max',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'samsung',
+    name: 'Samsung',
+    series: [
+      {
+        id: 'samsung_a0_a1',
+        name: 'Línea A0x / A1x',
+        models: [
+          'Samsung A03',
+          'Samsung A03 Core',
+          'Samsung A03s',
+          'Samsung A04',
+          'Samsung A05',
+          'Samsung A05s',
+          'Samsung A06',
+          'Samsung A07',
+          'Samsung A11',
+          'Samsung A12',
+          'Samsung A13',
+          'Samsung A14 5G',
+          'Samsung A15 5G',
+          'Samsung A16 5G',
+          'Samsung A17',
+        ],
+      },
+      {
+        id: 'samsung_a2_a7',
+        name: 'Línea A2x / A3x / A5x / A7x',
+        models: [
+          'Samsung A20',
+          'Samsung A20s',
+          'Samsung A21s',
+          'Samsung A22 5G',
+          'Samsung A23',
+          'Samsung A24',
+          'Samsung A25 5G',
+          'Samsung A26',
+          'Samsung A27',
+          'Samsung A30',
+          'Samsung A31',
+          'Samsung A32 4G',
+          'Samsung A33',
+          'Samsung A35 5G',
+          'Samsung A36',
+          'Samsung A37',
+          'Samsung A51',
+          'Samsung A52',
+          'Samsung A54',
+          'Samsung A55',
+          'Samsung A57',
+          'Samsung A70',
+        ],
+      },
+      {
+        id: 'samsung_s',
+        name: 'Línea S / Z / Note',
+        models: [
+          'Samsung S20 FE',
+          'Samsung S21 FE',
+          'Samsung S22 Ultra',
+          'Samsung S23',
+          'Samsung S23 FE',
+          'Samsung S23 Ultra',
+          'Samsung S24',
+          'Samsung S24 Ultra',
+          'Samsung Z Flip 4',
+          'Samsung Note 8',
+          'Samsung Note 9',
+          'Samsung J6 Plus',
+          'Samsung J7 Prime',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'xiaomi',
+    name: 'Xiaomi / Redmi',
+    series: [
+      {
+        id: 'redmi_note_7_12',
+        name: 'Redmi Note 7 al 12',
+        models: [
+          'Redmi Note 7',
+          'Redmi Note 8',
+          'Redmi Note 8 Pro',
+          'Redmi Note 9',
+          'Redmi Note 9S',
+          'Redmi Note 10',
+          'Redmi Note 10 Pro',
+          'Redmi Note 10S',
+          'Redmi Note 11',
+          'Redmi Note 11 Pro',
+          'Redmi Note 12',
+          'Redmi Note 12 Pro',
+          'Redmi Note 12S',
+        ],
+      },
+      {
+        id: 'redmi_note_13_17',
+        name: 'Redmi Note 13 al 17',
+        models: [
+          'Redmi Note 13',
+          'Redmi Note 13 Pro',
+          'Redmi Note 13 Pro Plus',
+          'Redmi Note 14',
+          'Redmi Note 14 Pro',
+          'Redmi Note 14 Pro Plus',
+          'Redmi Note 15',
+          'Redmi Note 15 Pro',
+          'Redmi Note 15 Pro Plus',
+          'Redmi Note 17',
+        ],
+      },
+      {
+        id: 'redmi_num',
+        name: 'Redmi / Poco / Mi',
+        models: [
+          'Redmi 9',
+          'Redmi 9A',
+          'Redmi 9C',
+          'Redmi 9T',
+          'Redmi 10',
+          'Redmi 12',
+          'Redmi 12C',
+          'Redmi 13',
+          'Redmi 13C',
+          'Redmi 14C',
+          'Redmi 15',
+          'Redmi 15C',
+          'Redmi A1',
+          'Redmi A3',
+          'Redmi A5',
+          'Poco X5 Pro',
+          'Poco X7 Pro',
+          'Xiaomi 13T',
+          'Xiaomi Mi 10T',
+          'Xiaomi Mi 11T Pro',
+          'Redmi Pad 2',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'motorola',
+    name: 'Motorola',
+    series: [
+      {
+        id: 'moto_g',
+        name: 'Línea Moto G',
+        models: [
+          'Moto G7',
+          'Moto G13',
+          'Moto G15',
+          'Moto G16',
+          'Moto G17 Power',
+          'Moto G20',
+          'Moto G21',
+          'Moto G22',
+          'Moto G24',
+          'Moto G30',
+          'Moto G31',
+          'Moto G34',
+          'Moto G41',
+          'Moto G50 5G',
+          'Moto G52',
+          'Moto G54 5G',
+          'Moto G55 5G',
+          'Moto G60',
+          'Moto G77',
+          'Moto G82',
+          'Moto G84',
+        ],
+      },
+      {
+        id: 'moto_e_edge',
+        name: 'Línea Moto E / Edge / One',
+        models: [
+          'Moto E6',
+          'Moto E6s',
+          'Moto E7 Plus',
+          'Moto E13',
+          'Moto E15',
+          'Moto E20',
+          'Moto E22',
+          'Moto E40',
+          'Moto Edge 40',
+          'Moto Edge 40 Neo',
+          'Moto Edge 50 Fusion',
+          'Moto Edge 60 Fusion',
+          'Motorola One Fusion',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'tecno',
+    name: 'Tecno',
+    series: [
+      {
+        id: 'tecno_spark',
+        name: 'Tecno Spark',
+        models: [
+          'Tecno Spark Go 1',
+          'Tecno Spark Go 2',
+          'Tecno Spark Go 2024',
+          'Tecno Spark 8C',
+          'Tecno Spark 10C',
+          'Tecno Spark 10 Pro',
+          'Tecno Spark 20',
+          'Tecno Spark 30',
+          'Tecno Spark 30C',
+          'Tecno Spark 50',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'honor',
+    name: 'Honor',
+    series: [
+      {
+        id: 'honor_general',
+        name: 'Modelos Honor',
+        models: [
+          'Honor X5b',
+          'Honor X5b Plus',
+          'Honor X5c',
+          'Honor X6a',
+          'Honor X6b Plus',
+          'Honor X6s',
+          'Honor X7a',
+          'Honor X7b',
+          'Honor X8',
+          'Honor X8a',
+          'Honor X8d',
+          'Honor 200 Smart',
+          'Honor 400 Smart',
+          'Honor Magic 5 Lite',
+          'Honor Pad X8a',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'infinix',
+    name: 'Infinix',
+    series: [
+      {
+        id: 'infinix_general',
+        name: 'Hot / Smart / Note',
+        models: [
+          'Infinix Hot 20',
+          'Infinix Hot 30',
+          'Infinix Hot 30i',
+          'Infinix Hot 50i',
+          'Infinix Hot 50 Pro+',
+          'Infinix Hot 60 Pro+',
+          'Infinix Smart 7',
+          'Infinix Smart 8',
+          'Infinix Smart 9',
+          'Infinix Smart 10',
+          'Infinix Smart 20',
+          'Infinix Note 30',
+          'Infinix Note Edge 5G',
+          'Infinix Note 60 Pro',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'otras_marcas',
+    name: 'Realme / Vivo / Oppo / ZTE',
+    series: [
+      {
+        id: 'realme_line',
+        name: 'Realme',
+        models: ['Realme C51', 'Realme C53', 'Realme C65', 'Realme C67 4G', 'Realme C71', 'Realme Note 50'],
+      },
+      {
+        id: 'vivo_line',
+        name: 'Vivo',
+        models: ['Vivo Y04', 'Vivo Y16', 'Vivo Y17s', 'Vivo Y19s', 'Vivo Y21s', 'Vivo Y27 4G', 'Vivo Y35', 'Vivo Y36'],
+      },
+      {
+        id: 'oppo_line',
+        name: 'Oppo',
+        models: ['Oppo A5 Pro 5G', 'Oppo A20', 'Oppo A40', 'Oppo A54', 'Oppo A57', 'Oppo A58 5G', 'Oppo A80'],
+      },
+      {
+        id: 'zte_nokia_tcl',
+        name: 'ZTE / Nokia / TCL',
+        models: [
+          'ZTE Blade A35e',
+          'ZTE Blade A55',
+          'ZTE Blade A56',
+          'ZTE Blade V50',
+          'ZTE Blade V50 Vita',
+          'Nokia C21 Plus',
+          'Nokia G11',
+          'Nokia G21',
+          'TCL 40 SE',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'insumos_taller',
+    name: 'Insumos y Accesorios',
+    series: [
+      {
+        id: 'insumos_list',
+        name: 'Cables, Cargadores e Insumos',
+        models: [
+          'Cargador Tipo C 4A / 6A',
+          'Cubo iPhone 20W / Caja Morada',
+          'Cargador Samsung 25W',
+          'Cable Tipo C 2 metros',
+          'Cable Lightning iPhone',
+          'Audífonos Tipo C / Inalámbricos',
+          'Alcohol isopropílico / Goteros',
+          'Estaño / Pega transparente / Cinta',
+          'Control Wireless X3 / Play 4',
+          'Memoria Micro SD / USB',
+        ],
+      },
+    ],
+  },
+];
+
+const INITIAL_PART_PRESETS = [
+  'LCD',
+  'AMOLED',
+  'JK',
+  'GX',
+  'Incell con marco',
+  'LCD sin marco',
+  'Batería',
+  'Pin de carga',
+  'Flex de carga',
+  'Flex power / botones',
+  'Tapa trasera',
+  'Vidrio templado',
+  'Vidrio antiespía',
+  'Talco',
+  'Forro / Silicon',
+  'Forro Space',
+  'Aritos de cámara',
+  'Bandeja SIM',
+  'Parlante / Auricular',
+  'Lógica',
+];
+
+const INITIAL_SUPPLIERS = [
+  'Local 57 San Andrecito',
+  'Distribuidora Norte Tech',
+  'Repuestos Express BAQ',
+  'MegaRepuestos Centro',
+  'Accesorios del Caribe',
+  'AliExpress / China',
+];
+
+const INITIAL_TRAY_OPTIONS = [
+  { id: 'con_bandeja', label: 'Con bandeja SIM' },
+  { id: 'sin_carro', label: 'Sin carro (sin bandeja)' },
+  { id: 'sin_tapa', label: 'Sin tapa / sin accesorios' },
+];
+
+const HERO_KPI_OPTIONS = [
+  { id: 'pendingBalance', label: 'Saldo por cobrar' },
+  { id: 'deliveredCount', label: 'Arreglos entregados' },
+  { id: 'activeRepairs', label: 'Equipos en taller' },
+  { id: 'totalCollectedAll', label: 'Total recaudado histórico' },
+  { id: 'phoneSalesIncome', label: 'Ventas de celulares' },
+  { id: 'pendingOrders', label: 'Pedidos pendientes' },
+  { id: 'chinaOrders', label: 'Pedidos AliExpress / China' },
+  { id: 'availablePhones', label: 'Celulares disponibles' },
+];
+
+const DEFAULT_DATA = {
+  shopName: 'Dubante de celulares',
+  ownerName: 'Duban Taller',
+  shopPhone: '',
+  shopAddress: '',
+  theme: 'dark',
+  currency: 'COP',
+  repairs: [],
+  orders: [],
+  chinaOrders: [],
+  wishes: [],
+  phones: [],
+  phoneSales: [],
+  suppliers: INITIAL_SUPPLIERS,
+  trayOptions: INITIAL_TRAY_OPTIONS,
+  heroSlots: ['pendingBalance', 'deliveredCount'],
+  deviceCatalog: INITIAL_DEVICE_CATALOG,
+  partPresets: INITIAL_PART_PRESETS,
+  nextOrderNumber: 1001,
+  firstOpenedAt: null,
+  lastBackupAt: null,
+  updatedAt: null,
+};
+
+const REPAIR_STATUSES = [
+  { id: 'recibido', label: 'Recibido', color: '#25D366', bg: 'rgba(37, 211, 102, 0.16)' },
+  { id: 'en_proceso', label: 'En reparación', color: '#FBBF24', bg: 'rgba(245, 158, 11, 0.18)' },
+  { id: 'listo', label: 'Listo', color: '#34D399', bg: 'rgba(16, 185, 129, 0.18)' },
+  { id: 'entregado', label: 'Entregado', color: '#94A3B8', bg: 'rgba(148, 163, 184, 0.18)' },
+];
+
+const ORDER_STATUSES = [
+  { id: 'pendiente', label: 'Por pedir', color: '#FBBF24', bg: 'rgba(245, 158, 11, 0.18)' },
+  { id: 'encargado', label: 'Encargado', color: '#25D366', bg: 'rgba(37, 211, 102, 0.16)' },
+  { id: 'recibido', label: 'Recibido', color: '#34D399', bg: 'rgba(16, 185, 129, 0.18)' },
+];
+
+const CHINA_ORDER_STATUSES = [
+  { id: 'por_pedir', label: 'Por pedir', color: '#FBBF24', bg: 'rgba(245, 158, 11, 0.18)' },
+  { id: 'en_camino', label: 'En camino', color: '#60A5FA', bg: 'rgba(59, 130, 246, 0.18)' },
+  { id: 'recibido', label: 'Recibido', color: '#25D366', bg: 'rgba(37, 211, 102, 0.18)' },
+];
+
+const PATTERN_DOTS = [
+  { id: 1, x: 40, y: 40 },
+  { id: 2, x: 120, y: 40 },
+  { id: 3, x: 200, y: 40 },
+  { id: 4, x: 40, y: 120 },
+  { id: 5, x: 120, y: 120 },
+  { id: 6, x: 200, y: 120 },
+  { id: 7, x: 40, y: 200 },
+  { id: 8, x: 120, y: 200 },
+  { id: 9, x: 200, y: 200 },
+];
+
+const getIntermediateDot = (fromId, toId) => {
+  const pair = `${Math.min(fromId, toId)}-${Math.max(fromId, toId)}`;
+  const mids = {
+    '1-3': 2,
+    '4-6': 5,
+    '7-9': 8,
+    '1-7': 4,
+    '2-8': 5,
+    '3-9': 6,
+    '1-9': 5,
+    '3-7': 5,
+  };
+  return mids[pair] || null;
+};
+
+const formatPatternSequence = (seq) => {
+  if (!Array.isArray(seq) || seq.length === 0) return '';
+  return seq.join(' → ');
+};
+
+const TWENTY_DAYS_MS = 20 * 24 * 60 * 60 * 1000;
+
+const purgeExpiredDeliveredRepairs = (repairsList) => {
+  if (!Array.isArray(repairsList)) return [];
+  const now = Date.now();
+  return repairsList.filter((r) => {
+    if (r.status !== 'entregado') return true;
+    const refIso = r.deliveredAt || r.createdAt;
+    if (!refIso) return true;
+    const ts = new Date(refIso).getTime();
+    if (Number.isNaN(ts)) return true;
+    return now - ts < TWENTY_DAYS_MS;
+  });
+};
+
+const getRemainingWarrantyDays = (rep) => {
+  if (rep.status !== 'entregado') return null;
+  const refIso = rep.deliveredAt || rep.createdAt;
+  if (!refIso) return 20;
+  const ts = new Date(refIso).getTime();
+  if (Number.isNaN(ts)) return 20;
+  const elapsedDays = Math.floor((Date.now() - ts) / (24 * 60 * 60 * 1000));
+  return Math.max(0, 20 - elapsedDays);
+};
+
+// Sección plegable estilo acordeón (cerrada por defecto salvo las que se indiquen abiertas)
+const CollapsibleSection = ({ title, subtitle, isOpen, onToggle, theme, children }) => (
+  <section
+    style={{
+      background: theme.card,
+      border: `1px solid ${isOpen ? theme.borderStrong : theme.border}`,
+      borderRadius: '18px',
+      overflow: 'hidden',
+      transition: 'border-color 0.2s ease',
+    }}
+  >
+    <button
+      type="button"
+      onClick={onToggle}
+      style={{
+        width: '100%',
+        padding: '15px 16px',
+        background: 'none',
+        border: 'none',
+        color: theme.textPrimary,
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: '10px',
+        cursor: 'pointer',
+        textAlign: 'left',
+      }}
+    >
+      <div>
+        <div style={{ fontSize: '14.5px', fontWeight: 800, color: isOpen ? theme.accentGreenText : theme.textPrimary }}>
+          {title}
+        </div>
+        {subtitle && (
+          <div style={{ fontSize: '11px', color: theme.textSecondary, marginTop: '2px' }}>
+            {subtitle}
+          </div>
+        )}
+      </div>
+      <span
+        style={{
+          fontSize: '14px',
+          fontWeight: 800,
+          color: theme.accentGreenText,
+          flexShrink: 0,
+        }}
+      >
+        {isOpen ? '−' : '+'}
+      </span>
+    </button>
+
+    {isOpen && (
+      <div
+        style={{
+          padding: '0 16px 16px',
+          borderTop: `1px solid ${theme.border}`,
+          paddingTop: '12px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '10px',
+        }}
+      >
+        {children}
+      </div>
+    )}
+  </section>
+);
+
+// Selector jerárquico: Marca -> Línea / Número -> Modelo -> Repuesto
+const HierarchicalCatalogPicker = ({
+  catalog,
+  partPresets,
+  showPartSelector = true,
+  storageTags = false,
+  onSelectResult,
+  theme,
+}) => {
+  const [selectedBrandId, setSelectedBrandId] = useState('');
+  const [selectedSeriesId, setSelectedSeriesId] = useState('');
+  const [selectedModel, setSelectedModel] = useState('');
+  const [selectedPart, setSelectedPart] = useState('');
+
+  const selectedBrand = useMemo(
+    () => (catalog || []).find((b) => b.id === selectedBrandId) || null,
+    [catalog, selectedBrandId]
+  );
+
+  const selectedSeries = useMemo(() => {
+    if (!selectedBrand) return null;
+    if (selectedBrand.series.length === 1) return selectedBrand.series[0];
+    return selectedBrand.series.find((s) => s.id === selectedSeriesId) || null;
+  }, [selectedBrand, selectedSeriesId]);
+
+  const handlePickBrand = (brand) => {
+    setSelectedBrandId(brand.id);
+    setSelectedModel('');
+    setSelectedPart('');
+    if (brand.series.length === 1) {
+      setSelectedSeriesId(brand.series[0].id);
+    } else {
+      setSelectedSeriesId('');
+    }
+  };
+
+  const handlePickSeries = (series) => {
+    setSelectedSeriesId(series.id);
+    setSelectedModel('');
+    setSelectedPart('');
+  };
+
+  const handlePickModel = (modelName) => {
+    setSelectedModel(modelName);
+    if (showPartSelector && selectedPart) {
+      onSelectResult(`${selectedPart} ${modelName}`);
+    } else {
+      onSelectResult(modelName);
+    }
+  };
+
+  const handlePickPartOrTag = (tagLabel) => {
+    setSelectedPart(tagLabel);
+    if (selectedModel) {
+      if (storageTags) {
+        onSelectResult(`${selectedModel} ${tagLabel}`);
+      } else {
+        onSelectResult(`${tagLabel} ${selectedModel}`);
+      }
+    } else {
+      onSelectResult(tagLabel);
+    }
+  };
+
+  const handleResetAll = () => {
+    setSelectedBrandId('');
+    setSelectedSeriesId('');
+    setSelectedModel('');
+    setSelectedPart('');
+  };
+
+  const phoneSpecsTags = ['64GB', '128GB', '256GB', 'Libre', 'Con caja', 'Batería +85%'];
+
+  return (
+    <div
+      style={{
+        backgroundColor: theme.cardSubtle,
+        border: `1px solid ${selectedBrand ? theme.borderStrong : theme.border}`,
+        borderRadius: '14px',
+        padding: '10px 11px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '8px',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+        <span style={{ fontSize: '11px', fontWeight: 700, color: theme.accentGreenText }}>
+          {!selectedBrand
+            ? 'Elegir predeterminado por marca:'
+            : !selectedSeries
+            ? `${selectedBrand.name} → Elige línea:`
+            : `${selectedBrand.name}${selectedBrand.series.length > 1 ? ` • ${selectedSeries.name}` : ''}`}
+        </span>
+
+        {selectedBrand && (
+          <div style={{ display: 'flex', gap: '8px' }}>
+            {selectedBrand.series.length > 1 && selectedSeries && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedSeriesId('');
+                  setSelectedModel('');
+                }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: theme.textSecondary,
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  padding: 0,
+                }}
+              >
+                ← Líneas
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleResetAll}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: theme.accentGreenText,
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                padding: 0,
+              }}
+            >
+              ← Marcas
+            </button>
+          </div>
+        )}
+      </div>
+
+      {!selectedBrand && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+          {(catalog || []).map((brand) => (
+            <button
+              key={brand.id}
+              type="button"
+              onClick={() => handlePickBrand(brand)}
+              style={{
+                padding: '6px 10px',
+                borderRadius: '999px',
+                border: `1px solid ${theme.borderStrong}`,
+                backgroundColor: theme.inputBg,
+                color: theme.textPrimary,
+                fontSize: '11.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              {brand.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {selectedBrand && !selectedSeries && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+          {selectedBrand.series.map((ser) => (
+            <button
+              key={ser.id}
+              type="button"
+              onClick={() => handlePickSeries(ser)}
+              style={{
+                padding: '7px 11px',
+                borderRadius: '10px',
+                border: `1.5px solid ${theme.accentGreenBright}`,
+                backgroundColor: theme.accentGreenSoft,
+                color: theme.accentGreenText,
+                fontSize: '11.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              {ser.name} ({ser.models.length})
+            </button>
+          ))}
+        </div>
+      )}
+
+      {selectedBrand && selectedSeries && (
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '5px',
+            maxHeight: '124px',
+            overflowY: 'auto',
+            paddingRight: '2px',
+          }}
+        >
+          {selectedSeries.models.map((mod) => {
+            const active = selectedModel === mod;
+            return (
+              <button
+                key={mod}
+                type="button"
+                onClick={() => handlePickModel(mod)}
+                style={{
+                  padding: '6px 9px',
+                  borderRadius: '9px',
+                  border: active ? `1.5px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                  backgroundColor: active ? theme.accentGreen : theme.inputBg,
+                  color: active ? '#FFFFFF' : theme.textPrimary,
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                {mod}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {selectedModel && showPartSelector && (
+        <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: '7px' }}>
+          <div style={{ fontSize: '10.5px', color: theme.textSecondary, marginBottom: '5px' }}>
+            Selecciona el repuesto / tipo para <strong>{selectedModel}</strong>:
+          </div>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '5px',
+              maxHeight: '88px',
+              overflowY: 'auto',
+            }}
+          >
+            {(partPresets || []).map((part) => {
+              const active = selectedPart === part;
+              return (
+                <button
+                  key={part}
+                  type="button"
+                  onClick={() => handlePickPartOrTag(part)}
+                  style={{
+                    padding: '5px 9px',
+                    borderRadius: '999px',
+                    border: active ? `1.5px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                    backgroundColor: active ? theme.accentGreenSoft : theme.inputBg,
+                    color: active ? theme.accentGreenText : theme.textSecondary,
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {part}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {selectedModel && storageTags && (
+        <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: '7px' }}>
+          <div style={{ fontSize: '10.5px', color: theme.textSecondary, marginBottom: '5px' }}>
+            Añadir detalle rápido a <strong>{selectedModel}</strong>:
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+            {phoneSpecsTags.map((tag) => {
+              const active = selectedPart === tag;
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => handlePickPartOrTag(tag)}
+                  style={{
+                    padding: '5px 9px',
+                    borderRadius: '999px',
+                    border: active ? `1.5px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                    backgroundColor: active ? theme.accentGreenSoft : theme.inputBg,
+                    color: active ? theme.accentGreenText : theme.textSecondary,
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {tag}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// Componente interactivo para dibujar patrón deslizando el dedo/mouse
+const PatternPadInput = ({ sequence, onChange, theme }) => {
+  const svgRef = useRef(null);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [pointerPos, setPointerPos] = useState(null);
+
+  const getSvgCoords = (clientX, clientY) => {
+    const svg = svgRef.current;
+    if (!svg) return null;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const x = ((clientX - rect.left) / rect.width) * 240;
+    const y = ((clientY - rect.top) / rect.height) * 240;
+    return { x, y };
+  };
+
+  const tryAddPointAt = useCallback(
+    (x, y, currentSeq) => {
+      const hitRadius = 26;
+      for (let i = 0; i < PATTERN_DOTS.length; i += 1) {
+        const dot = PATTERN_DOTS[i];
+        const dist = Math.hypot(x - dot.x, y - dot.y);
+        if (dist <= hitRadius) {
+          if (!currentSeq.includes(dot.id)) {
+            const next = [...currentSeq];
+            if (next.length > 0) {
+              const lastId = next[next.length - 1];
+              const mid = getIntermediateDot(lastId, dot.id);
+              if (mid && !next.includes(mid)) {
+                next.push(mid);
+              }
+            }
+            next.push(dot.id);
+            onChange(next);
+            return next;
+          }
+          break;
+        }
+      }
+      return currentSeq;
+    },
+    [onChange]
+  );
+
+  const handlePointerDown = (e) => {
+    e.preventDefault();
+    if (e.currentTarget.setPointerCapture) {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignorar
+      }
+    }
+    const coords = getSvgCoords(e.clientX, e.clientY);
+    if (!coords) return;
+    setIsDrawing(true);
+    setPointerPos(coords);
+    tryAddPointAt(coords.x, coords.y, []);
+  };
+
+  const handlePointerMove = (e) => {
+    if (!isDrawing) return;
+    e.preventDefault();
+    const coords = getSvgCoords(e.clientX, e.clientY);
+    if (!coords) return;
+    setPointerPos(coords);
+    tryAddPointAt(coords.x, coords.y, sequence);
+  };
+
+  const handlePointerUp = () => {
+    setIsDrawing(false);
+    setPointerPos(null);
+  };
+
+  const activeDots = sequence
+    .map((id) => PATTERN_DOTS.find((d) => d.id === id))
+    .filter(Boolean);
+
+  const lastDot = activeDots[activeDots.length - 1] || null;
+
+  return (
+    <div
+      style={{
+        backgroundColor: theme.cardSubtle,
+        border: `1px solid ${sequence.length > 0 ? theme.accentGreenBright : theme.border}`,
+        borderRadius: '14px',
+        padding: '12px',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: '8px',
+      }}
+    >
+      <div
+        style={{
+          width: '100%',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          fontSize: '11px',
+        }}
+      >
+        <span style={{ color: theme.textSecondary, fontWeight: 700 }}>
+          {sequence.length > 0
+            ? `Secuencia: ${formatPatternSequence(sequence)}`
+            : 'Desliza sobre los puntos para trazar el patrón'}
+        </span>
+        {sequence.length > 0 && (
+          <button
+            type="button"
+            onClick={() => onChange([])}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: theme.danger,
+              fontSize: '11px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              padding: 0,
+            }}
+          >
+            Limpiar
+          </button>
+        )}
+      </div>
+
+      <svg
+        ref={svgRef}
+        viewBox="0 0 240 240"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        style={{
+          width: '215px',
+          height: '215px',
+          touchAction: 'none',
+          userSelect: 'none',
+          cursor: 'pointer',
+          backgroundColor: theme.inputBg,
+          borderRadius: '16px',
+          border: `1px solid ${theme.border}`,
+        }}
+      >
+        {activeDots.length > 1 && (
+          <polyline
+            fill="none"
+            stroke={theme.accentGreenBright}
+            strokeWidth="5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            points={activeDots.map((d) => `${d.x},${d.y}`).join(' ')}
+          />
+        )}
+
+        {isDrawing && lastDot && pointerPos && (
+          <line
+            x1={lastDot.x}
+            y1={lastDot.y}
+            x2={pointerPos.x}
+            y2={pointerPos.y}
+            stroke={theme.accentGreenBright}
+            strokeOpacity="0.45"
+            strokeWidth="4"
+            strokeLinecap="round"
+          />
+        )}
+
+        {PATTERN_DOTS.map((dot) => {
+          const orderIdx = sequence.indexOf(dot.id);
+          const isSelected = orderIdx !== -1;
+          return (
+            <g key={dot.id}>
+              <circle
+                cx={dot.x}
+                cy={dot.y}
+                r={isSelected ? 19 : 15}
+                fill={isSelected ? theme.accentGreen : 'rgba(148, 163, 184, 0.14)'}
+                stroke={isSelected ? theme.accentGreenBright : theme.textMuted}
+                strokeWidth={isSelected ? 2.5 : 1.5}
+              />
+              <text
+                x={dot.x}
+                y={dot.y + 4}
+                textAnchor="middle"
+                fontSize="12"
+                fontWeight="800"
+                fill={isSelected ? '#FFFFFF' : theme.textSecondary}
+              >
+                {isSelected ? `${orderIdx + 1}` : dot.id}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+
+      <div style={{ fontSize: '10.5px', color: theme.textMuted, textAlign: 'center' }}>
+        Los círculos verdes muestran el orden (1°, 2°, 3°...) en que se deslizó
+      </div>
+    </div>
+  );
+};
+
+// Visor animado del patrón guardado
+const PatternPlaybackViewer = ({ sequence, theme }) => {
+  const [visibleSteps, setVisibleSteps] = useState(sequence.length);
+  const [isPlaying, setIsPlaying] = useState(false);
+
+  useEffect(() => {
+    setVisibleSteps(sequence.length);
+    setIsPlaying(false);
+  }, [sequence]);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    if (visibleSteps >= sequence.length) {
+      const doneTimer = setTimeout(() => setIsPlaying(false), 650);
+      return () => clearTimeout(doneTimer);
+    }
+    const stepTimer = setTimeout(() => {
+      setVisibleSteps((prev) => prev + 1);
+    }, 450);
+    return () => clearTimeout(stepTimer);
+  }, [isPlaying, visibleSteps, sequence.length]);
+
+  const handleReplay = () => {
+    setVisibleSteps(1);
+    setIsPlaying(true);
+  };
+
+  const shownSeq = sequence.slice(0, Math.max(1, visibleSteps));
+  const activeDots = shownSeq
+    .map((id) => PATTERN_DOTS.find((d) => d.id === id))
+    .filter(Boolean);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
+      <div
+        style={{
+          fontSize: '13px',
+          fontWeight: 800,
+          color: theme.accentGreenText,
+          backgroundColor: theme.accentGreenSoft,
+          padding: '6px 12px',
+          borderRadius: '999px',
+        }}
+      >
+        Puntos: {formatPatternSequence(sequence)}
+      </div>
+
+      <svg
+        viewBox="0 0 240 240"
+        style={{
+          width: '225px',
+          height: '225px',
+          backgroundColor: theme.inputBg,
+          borderRadius: '18px',
+          border: `1.5px solid ${theme.borderStrong}`,
+        }}
+      >
+        {activeDots.length > 1 && (
+          <polyline
+            fill="none"
+            stroke={theme.accentGreenBright}
+            strokeWidth="5.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            points={activeDots.map((d) => `${d.x},${d.y}`).join(' ')}
+          />
+        )}
+
+        {PATTERN_DOTS.map((dot) => {
+          const orderIdx = shownSeq.indexOf(dot.id);
+          const isSelected = orderIdx !== -1;
+          const isFirst = orderIdx === 0;
+          const isLastShown = orderIdx === shownSeq.length - 1;
+
+          return (
+            <g key={dot.id}>
+              <circle
+                cx={dot.x}
+                cy={dot.y}
+                r={isSelected ? 20 : 14}
+                fill={
+                  isFirst
+                    ? '#25D366'
+                    : isSelected
+                    ? theme.accentGreen
+                    : 'rgba(148, 163, 184, 0.14)'
+                }
+                stroke={
+                  isLastShown
+                    ? '#FFFFFF'
+                    : isSelected
+                    ? theme.accentGreenBright
+                    : theme.textMuted
+                }
+                strokeWidth={isLastShown ? 3 : isSelected ? 2 : 1.5}
+              />
+              <text
+                x={dot.x}
+                y={dot.y + 4}
+                textAnchor="middle"
+                fontSize="12"
+                fontWeight="800"
+                fill={isSelected ? '#FFFFFF' : theme.textMuted}
+              >
+                {isSelected ? `${orderIdx + 1}°` : dot.id}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+
+      <div style={{ fontSize: '11px', color: theme.textSecondary, textAlign: 'center' }}>
+        1° marca el inicio del trazo; los números indican cada paso del patrón
+      </div>
+
+      <button
+        type="button"
+        onClick={handleReplay}
+        style={{
+          width: '100%',
+          padding: '10px',
+          borderRadius: '11px',
+          border: `1.5px solid ${theme.accentGreenBright}`,
+          backgroundColor: theme.accentGreenSoft,
+          color: theme.accentGreenText,
+          fontSize: '13px',
+          fontWeight: 700,
+          cursor: 'pointer',
+        }}
+      >
+        {isPlaying ? 'Reproduciendo trazo...' : '↻ Reproducir cómo se hizo'}
+      </button>
+    </div>
+  );
+};
+
+const formatMoney = (value) => {
+  const num = Number(value) || 0;
+  return new Intl.NumberFormat('es-CO', {
+    style: 'currency',
+    currency: 'COP',
+    maximumFractionDigits: 0,
+  }).format(num);
+};
+
+const parseMoneyInput = (str) => {
+  const cleaned = String(str || '').replace(/[^\d]/g, '');
+  return cleaned ? Number(cleaned) : 0;
+};
+
+const formatMoneyInput = (str) => {
+  const cleaned = String(str || '').replace(/[^\d]/g, '');
+  if (!cleaned) return '';
+  return Number(cleaned).toLocaleString('es-CO');
+};
+
+const getLocalDayKey = (dateObj = new Date()) => {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const getStampFilePart = (dateObj = new Date()) => {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  const hh = String(dateObj.getHours()).padStart(2, '0');
+  const mm = String(dateObj.getMinutes()).padStart(2, '0');
+  return `${y}-${m}-${d}_${hh}-${mm}`;
+};
+
+const formatDateTimeLabel = (isoStr) => {
+  if (!isoStr) return '';
+  const dt = new Date(isoStr);
+  if (Number.isNaN(dt.getTime())) return '';
+  const datePart = dt.toLocaleDateString('es-CO', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  const timePart = dt.toLocaleTimeString('es-CO', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return `${datePart} • ${timePart}`;
+};
+
+const normalizeStoredData = (parsed) => {
+  const cleanedRepairs = purgeExpiredDeliveredRepairs(
+    Array.isArray(parsed?.repairs) ? parsed.repairs : []
+  );
+  const slots =
+    Array.isArray(parsed?.heroSlots) && parsed.heroSlots.length === 2
+      ? parsed.heroSlots
+      : ['pendingBalance', 'deliveredCount'];
+
+  let catalog =
+    Array.isArray(parsed?.deviceCatalog) && parsed.deviceCatalog.length > 0
+      ? parsed.deviceCatalog
+      : INITIAL_DEVICE_CATALOG;
+
+  const iphoneEntry = catalog.find((b) => b.id === 'iphone');
+  if (iphoneEntry && iphoneEntry.series.length === 1 && iphoneEntry.series[0].id === 'iphone_general') {
+    const defaultIphone = INITIAL_DEVICE_CATALOG.find((b) => b.id === 'iphone');
+    if (defaultIphone) {
+      catalog = catalog.map((b) => (b.id === 'iphone' ? defaultIphone : b));
+    }
+  }
+
+  const trayOpts =
+    Array.isArray(parsed?.trayOptions) && parsed.trayOptions.length > 0
+      ? parsed.trayOptions
+      : INITIAL_TRAY_OPTIONS;
+
+  return {
+    ...DEFAULT_DATA,
+    ...parsed,
+    repairs: cleanedRepairs,
+    orders: Array.isArray(parsed?.orders) ? parsed.orders : [],
+    chinaOrders: Array.isArray(parsed?.chinaOrders) ? parsed.chinaOrders : [],
+    wishes: Array.isArray(parsed?.wishes) ? parsed.wishes : [],
+    phones: Array.isArray(parsed?.phones) ? parsed.phones : [],
+    phoneSales: Array.isArray(parsed?.phoneSales) ? parsed.phoneSales : [],
+    suppliers:
+      Array.isArray(parsed?.suppliers) && parsed.suppliers.length > 0
+        ? parsed.suppliers
+        : INITIAL_SUPPLIERS,
+    trayOptions: trayOpts,
+    heroSlots: slots,
+    deviceCatalog: catalog,
+    partPresets:
+      Array.isArray(parsed?.partPresets) && parsed.partPresets.length > 0
+        ? parsed.partPresets
+        : INITIAL_PART_PRESETS,
+    nextOrderNumber: Number(parsed?.nextOrderNumber) || 1001,
+    firstOpenedAt: parsed?.firstOpenedAt || new Date().toISOString(),
+    lastBackupAt: parsed?.lastBackupAt || null,
+    updatedAt: parsed?.updatedAt || null,
+  };
+};
+
+export default function App() {
+  // Estado de autenticación y sincronización en la nube
+  const [authLoading, setAuthLoading] = useState(true);
+  const [sessionUser, setSessionUser] = useState(null);
+  const [selectedRoleMode, setSelectedRoleMode] = useState(() => {
+    try {
+      const savedRole = localStorage.getItem(ROLE_PREF_KEY);
+      return savedRole === 'trabajador' ? 'trabajador' : 'dueno';
+    } catch {
+      return 'dueno';
+    }
+  });
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPass, setShowLoginPass] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [syncStatus, setSyncStatus] = useState('local'); // 'synced' | 'syncing' | 'offline' | 'local'
+
+  const isOwner = useMemo(
+    () => resolveUserRole(sessionUser?.email, selectedRoleMode) === 'dueno',
+    [sessionUser, selectedRoleMode]
+  );
+  const actorLabel = useMemo(
+    () => getActorLabel(sessionUser?.email, selectedRoleMode),
+    [sessionUser, selectedRoleMode]
+  );
+
+  const [data, setData] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) return normalizeStoredData(JSON.parse(saved));
+    } catch (e) {
+      console.error(e);
+    }
+    return { ...DEFAULT_DATA, firstOpenedAt: new Date().toISOString() };
+  });
+
+  const skipNextCloudPushRef = useRef(false);
+  const lastCloudUpdatedAtRef = useRef(data.updatedAt || null);
+
+  // Escuchar sesión de Supabase Auth
+  useEffect(() => {
+    let active = true;
+
+    supabase.auth.getSession().then(({ data: sessionData }) => {
+      if (!active) return;
+      const u = sessionData?.session?.user || null;
+      setSessionUser(u);
+      setAuthLoading(false);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      const u = nextSession?.user || null;
+      setSessionUser(u);
+      setAuthLoading(false);
+    });
+
+    return () => {
+      active = false;
+      listener?.subscription?.unsubscribe();
+    };
+  }, []);
+
+  // Descargar estado inicial de la nube y suscribirse a cambios en tiempo real
+  useEffect(() => {
+    if (!sessionUser) return;
+    let cancelled = false;
+
+    const pullCloudState = async () => {
+      setSyncStatus('syncing');
+      try {
+        const { data: row, error } = await supabase
+          .from('taller_sync')
+          .select('id, data, updated_at')
+          .eq('id', SYNC_ROW_ID)
+          .maybeSingle();
+
+        if (cancelled) return;
+        if (error) {
+          setSyncStatus('offline');
+          return;
+        }
+
+        if (row && row.data && typeof row.data === 'object') {
+          const remoteNormalized = normalizeStoredData(row.data);
+          const remoteTs = new Date(remoteNormalized.updatedAt || row.updated_at || 0).getTime();
+          const localTs = new Date(lastCloudUpdatedAtRef.current || data.updatedAt || 0).getTime();
+
+          if (remoteTs >= localTs) {
+            skipNextCloudPushRef.current = true;
+            lastCloudUpdatedAtRef.current = remoteNormalized.updatedAt || row.updated_at || new Date().toISOString();
+            setData(remoteNormalized);
+          }
+          setSyncStatus('synced');
+        } else {
+          const initialPayload = {
+            ...data,
+            updatedAt: data.updatedAt || new Date().toISOString(),
+          };
+          lastCloudUpdatedAtRef.current = initialPayload.updatedAt;
+          const { error: upErr } = await supabase
+            .from('taller_sync')
+            .upsert({
+              id: SYNC_ROW_ID,
+              data: initialPayload,
+              updated_at: initialPayload.updatedAt,
+            });
+          setSyncStatus(upErr ? 'offline' : 'synced');
+        }
+      } catch {
+        if (!cancelled) setSyncStatus('offline');
+      }
+    };
+
+    pullCloudState();
+
+    const channel = supabase
+      .channel('taller-sync-realtime')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'taller_sync',
+          filter: `id=eq.${SYNC_ROW_ID}`,
+        },
+        (payload) => {
+          const incomingData = payload?.new?.data;
+          if (!incomingData || typeof incomingData !== 'object') return;
+          const incomingNormalized = normalizeStoredData(incomingData);
+          const incomingTs = new Date(
+            incomingNormalized.updatedAt || payload?.new?.updated_at || 0
+          ).getTime();
+          const knownTs = new Date(lastCloudUpdatedAtRef.current || 0).getTime();
+
+          if (incomingTs > knownTs) {
+            skipNextCloudPushRef.current = true;
+            lastCloudUpdatedAtRef.current =
+              incomingNormalized.updatedAt || payload?.new?.updated_at || new Date().toISOString();
+            setData(incomingNormalized);
+            setSyncStatus('synced');
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(channel);
+    };
+  }, [sessionUser]);
+
+  // Guardar en localStorage y empujar cambios a Supabase cuando hay sesión activa
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch (e) {
+      console.error(e);
+    }
+
+    if (!sessionUser) return;
+
+    if (skipNextCloudPushRef.current) {
+      skipNextCloudPushRef.current = false;
+      return;
+    }
+
+    const pushTimer = setTimeout(async () => {
+      setSyncStatus('syncing');
+      const nowIso = new Date().toISOString();
+      lastCloudUpdatedAtRef.current = nowIso;
+      const payloadToSave = {
+        ...data,
+        updatedAt: nowIso,
+      };
+      try {
+        const { error } = await supabase
+          .from('taller_sync')
+          .upsert({
+            id: SYNC_ROW_ID,
+            data: payloadToSave,
+            updated_at: nowIso,
+          });
+        setSyncStatus(error ? 'offline' : 'synced');
+      } catch {
+        setSyncStatus('offline');
+      }
+    }, 350);
+
+    return () => clearTimeout(pushTimer);
+  }, [data, sessionUser]);
+
+  const [systemPrefersDark, setSystemPrefersDark] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e) => setSystemPrefersDark(e.matches);
+    if (mq.addEventListener) {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
+
+  const [currentDayKey, setCurrentDayKey] = useState(() => getLocalDayKey(new Date()));
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const nowKey = getLocalDayKey(new Date());
+      setCurrentDayKey((prev) => (prev !== nowKey ? nowKey : prev));
+      setData((prev) => {
+        const filtered = purgeExpiredDeliveredRepairs(prev.repairs);
+        if (filtered.length !== prev.repairs.length) {
+          return { ...prev, repairs: filtered };
+        }
+        return prev;
+      });
+    }, 30000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const isDark = data.theme === 'system' ? systemPrefersDark : data.theme === 'dark';
+
+  useEffect(() => {
+    const rootBg = isDark ? '#060807' : '#F3F7F4';
+    document.documentElement.style.backgroundColor = rootBg;
+    document.body.style.backgroundColor = rootBg;
+    document.body.style.margin = '0';
+  }, [isDark]);
+
+  // Navegación
+  const [activeTab, setActiveTab] = useState('reparaciones');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [hideAmounts, setHideAmounts] = useState(false);
+  const [toastMsg, setToastMsg] = useState('');
+  const [showQuickAddSheet, setShowQuickAddSheet] = useState(false);
+
+  // Si un trabajador estaba en Estadísticas y cambia de sesión, volver a Taller
+  useEffect(() => {
+    if (sessionUser && !isOwner && activeTab === 'estadisticas') {
+      setActiveTab('reparaciones');
+    }
+  }, [sessionUser, isOwner, activeTab]);
+
+  const showToast = useCallback((msg) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(''), 3200);
+  }, []);
+
+  // Gestos de deslizamiento lateral
+  const swipeStartX = useRef(null);
+  const swipeStartY = useRef(null);
+
+  const handleScreenTouchStart = (e) => {
+    const t = e.touches[0];
+    swipeStartX.current = t.clientX;
+    swipeStartY.current = t.clientY;
+  };
+
+  const handleScreenTouchEnd = (e) => {
+    if (swipeStartX.current === null || swipeStartY.current === null) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - swipeStartX.current;
+    const dy = Math.abs(t.clientY - swipeStartY.current);
+    const startX = swipeStartX.current;
+    swipeStartX.current = null;
+    swipeStartY.current = null;
+
+    if (dy < 60) {
+      if (!drawerOpen && dx > 75 && startX < 65) setDrawerOpen(true);
+      else if (drawerOpen && dx < -70) setDrawerOpen(false);
+    }
+  };
+
+  // Filtros avanzados en Todos los movimientos
+  const [movSearch, setMovSearch] = useState('');
+  const [movCategoryFilter, setMovCategoryFilter] = useState('todos');
+  const [movStatusFilter, setMovStatusFilter] = useState('todos');
+  const [movBalanceFilter, setMovBalanceFilter] = useState('todos');
+  const [movDateFilter, setMovDateFilter] = useState('todos');
+  const [movSortOrder, setMovSortOrder] = useState('activos_primero');
+
+  // Modal Crear / Editar Reparación
+  const [showRepairModal, setShowRepairModal] = useState(false);
+  const [editingRepairId, setEditingRepairId] = useState(null);
+  const [repClientName, setRepClientName] = useState('');
+  const [repClientPhone, setRepClientPhone] = useState('');
+  const [repClientAddress, setRepClientAddress] = useState('');
+  const [repDeviceModel, setRepDeviceModel] = useState('');
+  const [repReceivedState, setRepReceivedState] = useState('');
+  const [repTrayStatus, setRepTrayStatus] = useState('con_bandeja');
+  const [repWorkDesc, setRepWorkDesc] = useState('');
+  const [repLockType, setRepLockType] = useState('pin');
+  const [repPassword, setRepPassword] = useState('');
+  const [repPatternSeq, setRepPatternSeq] = useState([]);
+  const [repTotalPrice, setRepTotalPrice] = useState('');
+  const [repDeposit, setRepDeposit] = useState('');
+  const [repStatus, setRepStatus] = useState('recibido');
+  const [repNotes, setRepNotes] = useState('');
+  const [repError, setRepError] = useState('');
+
+  // Detalle / Abonar / Factura / Visor Patrón / Borrar reparación
+  const [selectedRepairDetail, setSelectedRepairDetail] = useState(null);
+  const [patternViewerRepair, setPatternViewerRepair] = useState(null);
+  const [invoiceRepair, setInvoiceRepair] = useState(null);
+  const [repairToDelete, setRepairToDelete] = useState(null);
+  const [extraDepositInput, setExtraDepositInput] = useState('');
+
+  // Apartado Realizar Pedido (sin abono dado; solo costo total)
+  const [ordersSubTab, setOrdersSubTab] = useState('ahora');
+  const [orderItemName, setOrderItemName] = useState('');
+  const [orderClientRef, setOrderClientRef] = useState('');
+  const [orderSupplier, setOrderSupplier] = useState('');
+  const [orderQuantity, setOrderQuantity] = useState('1');
+  const [orderCost, setOrderCost] = useState('');
+  const [orderNotes, setOrderNotes] = useState('');
+  const [orderFormError, setOrderFormError] = useState('');
+  const [orderFilter, setOrderFilter] = useState('todos');
+  const [orderToDelete, setOrderToDelete] = useState(null);
+
+  // Agrupación de pedidos y detalle
+  const [selectedOrderDetail, setSelectedOrderDetail] = useState(null);
+  const [groupSelectMode, setGroupSelectMode] = useState(false);
+  const [selectedOrderIdsForGroup, setSelectedOrderIdsForGroup] = useState([]);
+  const [groupedOrdersSummaryModal, setGroupedOrdersSummaryModal] = useState(null);
+
+  // Pedidos AliExpress / China
+  const [chinaItemName, setChinaItemName] = useState('');
+  const [chinaQuantity, setChinaQuantity] = useState('1');
+  const [chinaEstPrice, setChinaEstPrice] = useState('');
+  const [chinaLinkOrStore, setChinaLinkOrStore] = useState('');
+  const [chinaNotes, setChinaNotes] = useState('');
+  const [chinaFormError, setChinaFormError] = useState('');
+  const [chinaFilter, setChinaFilter] = useState('todos');
+  const [chinaToDelete, setChinaToDelete] = useState(null);
+
+  // Lista de Deseos
+  const [wishNameInput, setWishNameInput] = useState('');
+  const [wishPriceInput, setWishPriceInput] = useState('');
+  const [wishNotesInput, setWishNotesInput] = useState('');
+  const [wishFormError, setWishFormError] = useState('');
+  const [wishToDelete, setWishToDelete] = useState(null);
+
+  // Celulares en venta
+  const [phoneModelInput, setPhoneModelInput] = useState('');
+  const [phoneSpecsInput, setPhoneSpecsInput] = useState('');
+  const [phoneCostInput, setPhoneCostInput] = useState('');
+  const [phoneSalePriceInput, setPhoneSalePriceInput] = useState('');
+  const [phoneNotesInput, setPhoneNotesInput] = useState('');
+  const [phoneFormError, setPhoneFormError] = useState('');
+  const [phoneFilter, setPhoneFilter] = useState('disponible');
+  const [phoneToSell, setPhoneToSell] = useState(null);
+  const [sellBuyerName, setSellBuyerName] = useState('');
+  const [sellFinalPrice, setSellFinalPrice] = useState('');
+  const [phoneToDelete, setPhoneToDelete] = useState(null);
+
+  // Estadísticas (solo dueño)
+  const [statsPeriod, setStatsPeriod] = useState('hoy');
+
+  // Configuración y secciones minimizadas/abiertas
+  const [openCfgSections, setOpenCfgSections] = useState({
+    cuenta: true,
+    apariencia: true,
+    hero: false,
+    bandejas: false,
+    proveedores: false,
+    catalogo: false,
+    taller: false,
+    respaldo: false,
+  });
+
+  const toggleCfgSection = (key) => {
+    setOpenCfgSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const [resetStep, setResetStep] = useState(0);
+  const [cfgBrandId, setCfgBrandId] = useState('iphone');
+  const [cfgSeriesId, setCfgSeriesId] = useState('iphone_11');
+  const [cfgNewModelName, setCfgNewModelName] = useState('');
+  const [cfgNewBrandName, setCfgNewBrandName] = useState('');
+  const [cfgNewSeriesName, setCfgNewSeriesName] = useState('');
+  const [cfgNewPartName, setCfgNewPartName] = useState('');
+  const [cfgNewSupplierName, setCfgNewSupplierName] = useState('');
+  const [cfgNewTrayLabel, setCfgNewTrayLabel] = useState('');
+  const importInputRef = useRef(null);
+
+  const iosEase = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+  const theme = useMemo(
+    () =>
+      isDark
+        ? {
+            bg: '#060807',
+            headerBg: '#060807',
+            card: 'linear-gradient(180deg, #121815 0%, #090C0B 100%)',
+            heroCard: 'linear-gradient(180deg, #434C5E 0%, #252B37 100%)',
+            heroBorder: 'rgba(241, 245, 249, 0.72)',
+            heroShadow: '0 14px 34px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(226, 232, 240, 0.35)',
+            heroLabel: '#E2E8F0',
+            heroSubCard: 'rgba(15, 19, 26, 0.68)',
+            heroSubBorder: 'rgba(226, 232, 240, 0.22)',
+            heroMuted: '#CBD5E1',
+            silverGradient: 'linear-gradient(180deg, #FFFFFF 0%, #E2E8F0 55%, #94A3B8 100%)',
+            cardSolid: '#0B0F0D',
+            cardSubtle: '#121815',
+            border: 'rgba(255, 255, 255, 0.1)',
+            borderStrong: 'rgba(37, 211, 102, 0.35)',
+            textPrimary: '#FFFFFF',
+            textSecondary: '#C8D3CD',
+            textMuted: '#86968E',
+            accentGreen: '#00A884',
+            accentGreenBright: '#25D366',
+            accentGreenSoft: 'rgba(37, 211, 102, 0.16)',
+            accentGreenText: '#25D366',
+            iconCircleBg: 'linear-gradient(145deg, #25D366 0%, #008069 100%)',
+            iconCircleColor: '#FFFFFF',
+            inputBg: '#070A09',
+            navBg: '#070908',
+            danger: '#F87171',
+            dangerBg: 'rgba(239, 68, 68, 0.14)',
+            success: '#25D366',
+            successBg: 'rgba(37, 211, 102, 0.15)',
+            warning: '#FBBF24',
+            warningBg: 'rgba(245, 158, 11, 0.15)',
+          }
+        : {
+            bg: '#F3F7F4',
+            headerBg: '#FFFFFF',
+            card: 'linear-gradient(180deg, #FFFFFF 0%, #F7FAF8 100%)',
+            heroCard: 'linear-gradient(180deg, #1E232C 0%, #090B0F 100%)',
+            heroBorder: 'rgba(148, 163, 184, 0.55)',
+            heroShadow: '0 12px 28px rgba(15, 23, 42, 0.22)',
+            heroLabel: '#CBD5E1',
+            heroSubCard: 'rgba(255, 255, 255, 0.06)',
+            heroSubBorder: 'rgba(226, 232, 240, 0.14)',
+            heroMuted: '#94A3B8',
+            silverGradient: 'linear-gradient(180deg, #FFFFFF 0%, #CBD5E1 65%, #94A3B8 100%)',
+            cardSolid: '#FFFFFF',
+            cardSubtle: '#EDF4EF',
+            border: 'rgba(11, 20, 16, 0.09)',
+            borderStrong: 'rgba(0, 128, 105, 0.28)',
+            textPrimary: '#0B1410',
+            textSecondary: '#3E5248',
+            textMuted: '#60756B',
+            accentGreen: '#008069',
+            accentGreenBright: '#00A884',
+            accentGreenSoft: 'rgba(0, 168, 132, 0.12)',
+            accentGreenText: '#008069',
+            iconCircleBg: 'linear-gradient(160deg, #00A884 0%, #005C4B 100%)',
+            iconCircleColor: '#FFFFFF',
+            inputBg: '#F8FBF9',
+            navBg: '#FFFFFF',
+            danger: '#DC2626',
+            dangerBg: 'rgba(220, 38, 38, 0.1)',
+            success: '#008069',
+            successBg: 'rgba(0, 168, 132, 0.12)',
+            warning: '#B45309',
+            warningBg: 'rgba(217, 119, 6, 0.12)',
+          },
+    [isDark]
+  );
+
+  const fontStack =
+    "'UberMoveCustom', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif";
+
+  const baseInputStyle = {
+    width: '100%',
+    minWidth: 0,
+    boxSizing: 'border-box',
+    backgroundColor: theme.inputBg,
+    border: `1px solid ${theme.border}`,
+    borderRadius: '10px',
+    padding: '10px 11px',
+    color: theme.textPrimary,
+    fontSize: '13px',
+    fontFamily: fontStack,
+    outline: 'none',
+    transition: `border-color 0.2s ${iosEase}, background-color 0.25s ${iosEase}`,
+  };
+
+  const handleSelectRoleMode = (role) => {
+    setSelectedRoleMode(role);
+    setLoginError('');
+    try {
+      localStorage.setItem(ROLE_PREF_KEY, role);
+    } catch {
+      // Ignorar
+    }
+  };
+
+  const handleLoginSubmit = async (e) => {
+    e.preventDefault();
+    setLoginError('');
+    const cleanEmail = loginEmail.trim().toLowerCase();
+    const cleanPass = loginPassword.trim();
+
+    if (!cleanEmail || !cleanPass) {
+      setLoginError('Escribe tu correo y contraseña.');
+      return;
+    }
+
+    setLoginSubmitting(true);
+    try {
+      const { data: authData, error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password: cleanPass,
+      });
+
+      if (error) {
+        const rawMsg = String(error.message || '').toLowerCase();
+        if (rawMsg.includes('email not confirmed')) {
+          setLoginError(
+            'El usuario no tiene confirmado el correo en Supabase. Al crearlo, marca "Auto Confirm User".'
+          );
+        } else if (rawMsg.includes('invalid login credentials')) {
+          setLoginError(
+            'Correo o contraseña no coinciden con el usuario creado en Supabase.'
+          );
+        } else {
+          setLoginError(`Error de acceso: ${error.message}`);
+        }
+      } else if (authData?.user) {
+        setSessionUser(authData.user);
+        setLoginPassword('');
+        showToast(`Sesión iniciada (${getActorLabel(authData.user.email, selectedRoleMode)})`);
+      }
+    } catch {
+      setLoginError('No se pudo conectar con Supabase. Revisa tu conexión a internet.');
+    } finally {
+      setLoginSubmitting(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    setDrawerOpen(false);
+    await supabase.auth.signOut();
+    setSessionUser(null);
+    showToast('Sesión cerrada');
+  };
+
+  const renderMoney = (val) => (hideAmounts ? '••••••' : formatMoney(val));
+
+  const getLockSummaryLabel = (rep) => {
+    const seq = rep.patternSequence || rep.patternPoints;
+    if ((rep.lockType === 'patron' || rep.passwordType === 'pattern') && Array.isArray(seq) && seq.length > 0) {
+      return `Patrón: ${formatPatternSequence(seq)}`;
+    }
+    if (rep.password) {
+      return rep.password;
+    }
+    return 'Sin clave';
+  };
+
+  // --- Administración de Catálogo, Bandejas y Proveedores en Configuración ---
+  const activeCfgBrand = useMemo(
+    () => data.deviceCatalog.find((b) => b.id === cfgBrandId) || data.deviceCatalog[0] || null,
+    [data.deviceCatalog, cfgBrandId]
+  );
+
+  const activeCfgSeries = useMemo(() => {
+    if (!activeCfgBrand) return null;
+    return activeCfgBrand.series.find((s) => s.id === cfgSeriesId) || activeCfgBrand.series[0] || null;
+  }, [activeCfgBrand, cfgSeriesId]);
+
+  const handleAddTrayOption = (e) => {
+    e.preventDefault();
+    if (!isOwner) return;
+    const label = cfgNewTrayLabel.trim();
+    if (!label) return;
+    if (data.trayOptions.some((t) => t.label.toLowerCase() === label.toLowerCase())) {
+      setCfgNewTrayLabel('');
+      return;
+    }
+    const newId = `tray-${Date.now()}`;
+    setData((prev) => ({
+      ...prev,
+      trayOptions: [...prev.trayOptions, { id: newId, label }],
+    }));
+    setCfgNewTrayLabel('');
+    showToast(`Condición "${label}" agregada`);
+  };
+
+  const handleRemoveTrayOption = (trayId) => {
+    if (!isOwner) return;
+    if (data.trayOptions.length <= 1) {
+      showToast('Debe quedar al menos una condición');
+      return;
+    }
+    setData((prev) => ({
+      ...prev,
+      trayOptions: prev.trayOptions.filter((t) => t.id !== trayId),
+    }));
+  };
+
+  const handleAddModelToCatalog = (e) => {
+    e.preventDefault();
+    if (!isOwner) return;
+    const cleanModel = cfgNewModelName.trim();
+    if (!cleanModel || !activeCfgBrand || !activeCfgSeries) return;
+
+    setData((prev) => ({
+      ...prev,
+      deviceCatalog: prev.deviceCatalog.map((b) => {
+        if (b.id !== activeCfgBrand.id) return b;
+        return {
+          ...b,
+          series: b.series.map((s) => {
+            if (s.id !== activeCfgSeries.id) return s;
+            if (s.models.some((m) => m.toLowerCase() === cleanModel.toLowerCase())) return s;
+            return { ...s, models: [...s.models, cleanModel] };
+          }),
+        };
+      }),
+    }));
+    setCfgNewModelName('');
+    showToast(`Modelo "${cleanModel}" agregado`);
+  };
+
+  const handleRemoveModelFromCatalog = (modelName) => {
+    if (!isOwner || !activeCfgBrand || !activeCfgSeries) return;
+    setData((prev) => ({
+      ...prev,
+      deviceCatalog: prev.deviceCatalog.map((b) => {
+        if (b.id !== activeCfgBrand.id) return b;
+        return {
+          ...b,
+          series: b.series.map((s) =>
+            s.id === activeCfgSeries.id
+              ? { ...s, models: s.models.filter((m) => m !== modelName) }
+              : s
+          ),
+        };
+      }),
+    }));
+  };
+
+  const handleAddCustomBrandOrSeries = (e) => {
+    e.preventDefault();
+    if (!isOwner) return;
+    const bName = cfgNewBrandName.trim();
+    const sName = cfgNewSeriesName.trim() || 'Modelos generales';
+    if (!bName) return;
+
+    const existing = data.deviceCatalog.find((b) => b.name.toLowerCase() === bName.toLowerCase());
+    if (existing) {
+      const newSerId = `ser-${Date.now()}`;
+      setData((prev) => ({
+        ...prev,
+        deviceCatalog: prev.deviceCatalog.map((b) =>
+          b.id === existing.id
+            ? { ...b, series: [...b.series, { id: newSerId, name: sName, models: [] }] }
+            : b
+        ),
+      }));
+      setCfgBrandId(existing.id);
+      setCfgSeriesId(newSerId);
+      setCfgNewBrandName('');
+      setCfgNewSeriesName('');
+      showToast(`Línea "${sName}" agregada a ${existing.name}`);
+      return;
+    }
+
+    const newBrandId = `brand-${Date.now()}`;
+    const newSerId = `ser-${Date.now()}-1`;
+    setData((prev) => ({
+      ...prev,
+      deviceCatalog: [
+        ...prev.deviceCatalog,
+        {
+          id: newBrandId,
+          name: bName,
+          series: [{ id: newSerId, name: sName, models: [] }],
+        },
+      ],
+    }));
+    setCfgBrandId(newBrandId);
+    setCfgSeriesId(newSerId);
+    setCfgNewBrandName('');
+    setCfgNewSeriesName('');
+    showToast(`Marca "${bName}" creada`);
+  };
+
+  const handleAddPartPreset = (e) => {
+    e.preventDefault();
+    if (!isOwner) return;
+    const pName = cfgNewPartName.trim();
+    if (!pName) return;
+    if (data.partPresets.some((p) => p.toLowerCase() === pName.toLowerCase())) {
+      setCfgNewPartName('');
+      return;
+    }
+    setData((prev) => ({
+      ...prev,
+      partPresets: [...prev.partPresets, pName],
+    }));
+    setCfgNewPartName('');
+    showToast(`Repuesto "${pName}" añadido`);
+  };
+
+  const handleRemovePartPreset = (partName) => {
+    if (!isOwner) return;
+    setData((prev) => ({
+      ...prev,
+      partPresets: prev.partPresets.filter((p) => p !== partName),
+    }));
+  };
+
+  const handleAddSupplierPreset = (e) => {
+    e.preventDefault();
+    if (!isOwner) return;
+    const sName = cfgNewSupplierName.trim();
+    if (!sName) return;
+    if (data.suppliers.some((s) => s.toLowerCase() === sName.toLowerCase())) {
+      setCfgNewSupplierName('');
+      return;
+    }
+    setData((prev) => ({
+      ...prev,
+      suppliers: [...prev.suppliers, sName],
+    }));
+    setCfgNewSupplierName('');
+    showToast(`Proveedor "${sName}" agregado`);
+  };
+
+  const handleRemoveSupplierPreset = (supName) => {
+    if (!isOwner) return;
+    setData((prev) => ({
+      ...prev,
+      suppliers: prev.suppliers.filter((s) => s !== supName),
+    }));
+  };
+
+  // --- Métricas generales y de hoy ---
+  const summaryMetrics = useMemo(() => {
+    let todayCollected = 0;
+    let totalCollectedAll = 0;
+    let pendingBalanceTotal = 0;
+    let activeRepairsCount = 0;
+    let completedRepairsCount = 0;
+    let totalPhoneSales = 0;
+
+    data.repairs.forEach((rep) => {
+      const total = Number(rep.totalPrice) || 0;
+      const paid = Number(rep.deposit) || 0;
+      const pending = Math.max(0, total - paid);
+
+      totalCollectedAll += paid;
+      if (rep.status !== 'entregado') activeRepairsCount += 1;
+      else completedRepairsCount += 1;
+      pendingBalanceTotal += pending;
+
+      const payments = Array.isArray(rep.payments) ? rep.payments : [];
+      if (payments.length > 0) {
+        payments.forEach((p) => {
+          if (p.date && getLocalDayKey(new Date(p.date)) === currentDayKey) {
+            todayCollected += Number(p.amount) || 0;
+          }
+        });
+      } else if (rep.createdAt && getLocalDayKey(new Date(rep.createdAt)) === currentDayKey) {
+        todayCollected += paid;
+      }
+    });
+
+    data.phoneSales.forEach((sale) => {
+      const val = Number(sale.salePrice) || 0;
+      totalPhoneSales += val;
+      totalCollectedAll += val;
+      if (sale.soldAt && getLocalDayKey(new Date(sale.soldAt)) === currentDayKey) {
+        todayCollected += val;
+      }
+    });
+
+    const pendingOrdersCount = data.orders.filter((o) => o.status !== 'recibido').length;
+    const chinaOrdersCount = data.chinaOrders.filter((c) => c.status !== 'recibido').length;
+    const availablePhonesCount = data.phones.filter((p) => p.status !== 'vendido').length;
+
+    return {
+      todayCollected,
+      totalCollectedAll,
+      pendingBalanceTotal,
+      activeRepairsCount,
+      completedRepairsCount,
+      totalPhoneSales,
+      pendingOrdersCount,
+      chinaOrdersCount,
+      availablePhonesCount,
+    };
+  }, [data.repairs, data.phoneSales, data.orders, data.chinaOrders, data.phones, currentDayKey]);
+
+  const getHeroSlotDisplay = useCallback(
+    (slotId) => {
+      switch (slotId) {
+        case 'deliveredCount':
+          return {
+            label: 'Arreglos entregados',
+            value: `${summaryMetrics.completedRepairsCount} equipos`,
+            color: '#34D399',
+          };
+        case 'activeRepairs':
+          return {
+            label: 'Equipos en taller',
+            value: `${summaryMetrics.activeRepairsCount} activos`,
+            color: '#60A5FA',
+          };
+        case 'totalCollectedAll':
+          return {
+            label: 'Total recaudado',
+            value: renderMoney(summaryMetrics.totalCollectedAll),
+            color: '#34D399',
+          };
+        case 'phoneSalesIncome':
+          return {
+            label: 'Ventas de celulares',
+            value: renderMoney(summaryMetrics.totalPhoneSales),
+            color: '#34D399',
+          };
+        case 'pendingOrders':
+          return {
+            label: 'Pedidos pendientes',
+            value: `${summaryMetrics.pendingOrdersCount} por pedir`,
+            color: '#FBBF24',
+          };
+        case 'chinaOrders':
+          return {
+            label: 'Pedidos AliExpress',
+            value: `${summaryMetrics.chinaOrdersCount} pendientes`,
+            color: '#60A5FA',
+          };
+        case 'availablePhones':
+          return {
+            label: 'Celulares en vitrina',
+            value: `${summaryMetrics.availablePhonesCount} disp.`,
+            color: '#34D399',
+          };
+        case 'pendingBalance':
+        default:
+          return {
+            label: 'Saldo por cobrar',
+            value: renderMoney(summaryMetrics.pendingBalanceTotal),
+            color: '#FBBF24',
+          };
+      }
+    },
+    [summaryMetrics, hideAmounts]
+  );
+
+  // Para trabajador solo permitimos: ingresos hoy, saldo por cobrar y arreglos entregados
+  const workerVisibleSlots = useMemo(() => {
+    const allowed = ['pendingBalance', 'deliveredCount'];
+    const current = Array.isArray(data.heroSlots) ? data.heroSlots : allowed;
+    const filtered = current.filter((id) => allowed.includes(id));
+    return filtered.length === 2 ? filtered : allowed;
+  }, [data.heroSlots]);
+
+  // --- Lista unificada de movimientos: entregados al final ---
+  const unifiedMovements = useMemo(() => {
+    const items = [];
+
+    data.repairs.forEach((rep) => {
+      const total = Number(rep.totalPrice) || 0;
+      const paid = Number(rep.deposit) || 0;
+      const pending = Math.max(0, total - paid);
+      items.push({
+        uid: `rep-${rep.id}`,
+        kind: 'reparacion',
+        title: `${rep.clientName} • ${rep.deviceModel}`,
+        subtitle: `Orden #${rep.orderNumber} — ${rep.workDescription}`,
+        amount: paid,
+        total,
+        pending,
+        status: rep.status,
+        isDelivered: rep.status === 'entregado',
+        date: rep.createdAt,
+        rawRepair: rep,
+      });
+    });
+
+    data.phoneSales.forEach((sale) => {
+      items.push({
+        uid: `sale-${sale.id}`,
+        kind: 'venta_celular',
+        title: `Venta celular: ${sale.model}`,
+        subtitle: sale.buyerName ? `Comprador: ${sale.buyerName}` : 'Venta directa en taller',
+        amount: Number(sale.salePrice) || 0,
+        total: Number(sale.salePrice) || 0,
+        pending: 0,
+        status: 'vendido',
+        isDelivered: false,
+        date: sale.soldAt,
+        rawSale: sale,
+      });
+    });
+
+    data.orders.forEach((ord) => {
+      const cost = Number(ord.totalCost) || 0;
+      items.push({
+        uid: `ord-${ord.id}`,
+        kind: 'pedido',
+        title: `Pedido: ${ord.itemName}`,
+        subtitle:
+          isOwner && ord.supplier ? `Proveedor: ${ord.supplier}` : 'Pedido de repuesto / equipo',
+        amount: cost,
+        total: cost,
+        pending: 0,
+        status: ord.status,
+        isDelivered: ord.status === 'recibido',
+        date: ord.createdAt,
+        rawOrder: ord,
+      });
+    });
+
+    return items.sort((a, b) => {
+      if (a.isDelivered !== b.isDelivered) {
+        return a.isDelivered ? 1 : -1;
+      }
+      return new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime();
+    });
+  }, [data.repairs, data.phoneSales, data.orders, isOwner]);
+
+  // --- Estadísticas por rango (solo dueño) ---
+  const periodStats = useMemo(() => {
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const startOfWeek = startOfToday - 6 * 24 * 60 * 60 * 1000;
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
+    const isInPeriod = (isoStr) => {
+      if (statsPeriod === 'todo') return true;
+      if (!isoStr) return false;
+      const t = new Date(isoStr).getTime();
+      if (Number.isNaN(t)) return false;
+      if (statsPeriod === 'hoy') return getLocalDayKey(new Date(isoStr)) === currentDayKey;
+      if (statsPeriod === 'semana') return t >= startOfWeek;
+      return t >= startOfMonth;
+    };
+
+    let incomeInPeriod = 0;
+    let phoneSalesIncomeInPeriod = 0;
+    let pendingInPeriod = 0;
+    let repairsCountInPeriod = 0;
+    let deliveredInPeriod = 0;
+    const workBreakdown = {};
+
+    data.repairs.forEach((rep) => {
+      const payments = Array.isArray(rep.payments) ? rep.payments : [];
+      if (payments.length > 0) {
+        payments.forEach((p) => {
+          if (isInPeriod(p.date)) {
+            incomeInPeriod += Number(p.amount) || 0;
+          }
+        });
+      } else if (isInPeriod(rep.createdAt)) {
+        incomeInPeriod += Number(rep.deposit) || 0;
+      }
+
+      if (isInPeriod(rep.createdAt)) {
+        repairsCountInPeriod += 1;
+        const total = Number(rep.totalPrice) || 0;
+        const paid = Number(rep.deposit) || 0;
+        pendingInPeriod += Math.max(0, total - paid);
+        if (rep.status === 'entregado' || rep.status === 'listo') {
+          deliveredInPeriod += 1;
+        }
+        const key = (rep.workDescription || 'Reparación general').trim();
+        workBreakdown[key] = (workBreakdown[key] || 0) + 1;
+      }
+    });
+
+    data.phoneSales.forEach((sale) => {
+      if (isInPeriod(sale.soldAt)) {
+        const val = Number(sale.salePrice) || 0;
+        incomeInPeriod += val;
+        phoneSalesIncomeInPeriod += val;
+      }
+    });
+
+    const topWorks = Object.entries(workBreakdown).sort((a, b) => b[1] - a[1]);
+
+    return {
+      incomeInPeriod,
+      phoneSalesIncomeInPeriod,
+      pendingInPeriod,
+      repairsCountInPeriod,
+      deliveredInPeriod,
+      topWorks,
+    };
+  }, [data.repairs, data.phoneSales, statsPeriod, currentDayKey]);
+
+  // --- Copiado rápido al portapapeles ---
+  const copyTextToClipboard = useCallback(
+    async (textToCopy, successLabel = 'Copiado al portapapeles') => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(textToCopy);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = textToCopy;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        showToast(successLabel);
+      } catch {
+        showToast('No se pudo copiar automáticamente');
+      }
+    },
+    [showToast]
+  );
+
+  const handleCopyRepairInfo = (rep) => {
+    const trayObj = (data.trayOptions || INITIAL_TRAY_OPTIONS).find(
+      (t) => t.id === rep.trayStatus
+    );
+    const total = Number(rep.totalPrice) || 0;
+    const paid = Number(rep.deposit) || 0;
+    const balance = Math.max(0, total - paid);
+
+    const lines = [
+      `*${data.shopName || 'Dubante de celulares'} — Orden #${rep.orderNumber}*`,
+      `• Cliente: ${rep.clientName}`,
+      rep.clientPhone ? `• Teléfono: ${rep.clientPhone}` : null,
+      rep.clientAddress ? `• Dirección: ${rep.clientAddress}` : null,
+      `• Equipo: ${rep.deviceModel}`,
+      `• Arreglo: ${rep.workDescription}`,
+      rep.receivedState ? `• Cómo se recibe: ${rep.receivedState}` : null,
+      `• Bandeja / Accesorios: ${trayObj ? trayObj.label : 'Con bandeja SIM'}`,
+      `• Clave / Patrón: ${getLockSummaryLabel(rep)}`,
+      `• Valor total: ${formatMoney(total)}`,
+      `• Abonado: ${formatMoney(paid)}`,
+      `• Saldo pendiente: ${formatMoney(balance)}`,
+      rep.notes ? `• Notas: ${rep.notes}` : null,
+    ].filter(Boolean);
+
+    copyTextToClipboard(lines.join('\n'), `Datos de ${rep.clientName} copiados`);
+  };
+
+  // --- Abrir modal nueva reparación (siempre inicia en estado 'recibido') ---
+  const openNewRepairModal = () => {
+    const firstTray = (data.trayOptions && data.trayOptions[0]?.id) || 'con_bandeja';
+    setEditingRepairId(null);
+    setRepClientName('');
+    setRepClientPhone('');
+    setRepClientAddress('');
+    setRepDeviceModel('');
+    setRepReceivedState('');
+    setRepTrayStatus(firstTray);
+    setRepWorkDesc('');
+    setRepLockType('pin');
+    setRepPassword('');
+    setRepPatternSeq([]);
+    setRepTotalPrice('');
+    setRepDeposit('');
+    setRepStatus('recibido');
+    setRepNotes('');
+    setRepError('');
+    setShowRepairModal(true);
+  };
+
+  const openEditRepairModal = (rep) => {
+    const firstTray = (data.trayOptions && data.trayOptions[0]?.id) || 'con_bandeja';
+    setEditingRepairId(rep.id);
+    setRepClientName(rep.clientName || '');
+    setRepClientPhone(rep.clientPhone || '');
+    setRepClientAddress(rep.clientAddress || '');
+    setRepDeviceModel(rep.deviceModel || '');
+    setRepReceivedState(rep.receivedState || '');
+    setRepTrayStatus(rep.trayStatus || firstTray);
+    setRepWorkDesc(rep.workDescription || '');
+
+    const seq = rep.patternSequence || rep.patternPoints;
+    const hasPattern =
+      (rep.lockType === 'patron' || rep.passwordType === 'pattern') &&
+      Array.isArray(seq) &&
+      seq.length > 0;
+    if (hasPattern) {
+      setRepLockType('patron');
+      setRepPatternSeq(seq);
+      setRepPassword('');
+    } else if (rep.password) {
+      setRepLockType('pin');
+      setRepPassword(rep.password);
+      setRepPatternSeq([]);
+    } else {
+      setRepLockType('ninguna');
+      setRepPassword('');
+      setRepPatternSeq([]);
+    }
+
+    setRepTotalPrice(rep.totalPrice ? Number(rep.totalPrice).toLocaleString('es-CO') : '');
+    setRepDeposit(rep.deposit ? Number(rep.deposit).toLocaleString('es-CO') : '');
+    setRepStatus(rep.status || 'recibido');
+    setRepNotes(rep.notes || '');
+    setRepError('');
+    setShowRepairModal(true);
+  };
+
+  const handleSaveRepair = (e) => {
+    e.preventDefault();
+    setRepError('');
+
+    if (!repClientName.trim()) {
+      setRepError('Escribe el nombre del cliente.');
+      return;
+    }
+    if (!repDeviceModel.trim()) {
+      setRepError('Escribe o selecciona el modelo del celular.');
+      return;
+    }
+    if (!repWorkDesc.trim()) {
+      setRepError('Describe qué arreglo se va a realizar (ej: Cambio de pantalla).');
+      return;
+    }
+
+    const totalNum = parseMoneyInput(repTotalPrice);
+    const depositNum = parseMoneyInput(repDeposit);
+
+    if (depositNum > totalNum && totalNum > 0) {
+      setRepError('El abono no puede ser mayor al valor total del arreglo.');
+      return;
+    }
+
+    const finalLockType =
+      repLockType === 'patron' && repPatternSeq.length > 0
+        ? 'patron'
+        : repLockType === 'pin' && repPassword.trim()
+        ? 'pin'
+        : 'ninguna';
+
+    const finalPassword = finalLockType === 'pin' ? repPassword.trim() : '';
+    const finalPatternSeq = finalLockType === 'patron' ? repPatternSeq : [];
+
+    const nowIso = new Date().toISOString();
+
+    if (editingRepairId) {
+      setData((prev) => ({
+        ...prev,
+        repairs: prev.repairs.map((r) => {
+          if (r.id !== editingRepairId) return r;
+          const prevDeposit = Number(r.deposit) || 0;
+          const diff = depositNum - prevDeposit;
+          const existingPayments = Array.isArray(r.payments) ? r.payments : [];
+          const nextPayments =
+            diff > 0
+              ? [...existingPayments, { id: Date.now().toString(), amount: diff, date: nowIso }]
+              : existingPayments;
+          const becameDelivered = repStatus === 'entregado' && r.status !== 'entregado';
+          return {
+            ...r,
+            clientName: repClientName.trim(),
+            clientPhone: repClientPhone.trim(),
+            clientAddress: repClientAddress.trim(),
+            deviceModel: repDeviceModel.trim(),
+            receivedState: repReceivedState.trim(),
+            trayStatus: repTrayStatus,
+            workDescription: repWorkDesc.trim(),
+            lockType: finalLockType,
+            password: finalPassword,
+            patternSequence: finalPatternSeq,
+            totalPrice: totalNum,
+            deposit: depositNum,
+            status: repStatus,
+            deliveredAt:
+              repStatus === 'entregado'
+                ? becameDelivered
+                  ? nowIso
+                  : r.deliveredAt || nowIso
+                : null,
+            notes: repNotes.trim(),
+            updatedBy: actorLabel,
+            payments: nextPayments,
+          };
+        }),
+      }));
+      showToast('Reparación actualizada');
+    } else {
+      const orderNum = data.nextOrderNumber || 1001;
+      const newRepair = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        orderNumber: orderNum,
+        clientName: repClientName.trim(),
+        clientPhone: repClientPhone.trim(),
+        clientAddress: repClientAddress.trim(),
+        deviceModel: repDeviceModel.trim(),
+        receivedState: repReceivedState.trim(),
+        trayStatus: repTrayStatus,
+        workDescription: repWorkDesc.trim(),
+        lockType: finalLockType,
+        password: finalPassword,
+        patternSequence: finalPatternSeq,
+        totalPrice: totalNum,
+        deposit: depositNum,
+        status: 'recibido',
+        deliveredAt: null,
+        notes: repNotes.trim(),
+        createdAt: nowIso,
+        createdBy: actorLabel,
+        payments: depositNum > 0 ? [{ id: Date.now().toString(), amount: depositNum, date: nowIso }] : [],
+      };
+
+      setData((prev) => ({
+        ...prev,
+        nextOrderNumber: orderNum + 1,
+        repairs: [newRepair, ...prev.repairs],
+      }));
+      showToast(`Orden #${orderNum} registrada en Recibido`);
+    }
+
+    setShowRepairModal(false);
+  };
+
+  const handleUpdateRepairStatus = (repairId, nextStatus) => {
+    const nowIso = new Date().toISOString();
+    setData((prev) => ({
+      ...prev,
+      repairs: prev.repairs.map((r) => {
+        if (r.id !== repairId) return r;
+        return {
+          ...r,
+          status: nextStatus,
+          deliveredAt: nextStatus === 'entregado' ? r.deliveredAt || nowIso : null,
+          updatedBy: actorLabel,
+        };
+      }),
+    }));
+    if (selectedRepairDetail?.id === repairId) {
+      setSelectedRepairDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: nextStatus,
+              deliveredAt: nextStatus === 'entregado' ? prev.deliveredAt || nowIso : null,
+              updatedBy: actorLabel,
+            }
+          : null
+      );
+    }
+    if (nextStatus === 'entregado') {
+      showToast('Entregado: pasó al final y se borrará en 20 días de garantía');
+    }
+  };
+
+  const handleAddRepairPayment = (e) => {
+    e.preventDefault();
+    if (!selectedRepairDetail) return;
+    const addAmt = parseMoneyInput(extraDepositInput);
+    if (!addAmt || addAmt <= 0) return;
+
+    const total = Number(selectedRepairDetail.totalPrice) || 0;
+    const currentPaid = Number(selectedRepairDetail.deposit) || 0;
+    const maxAllowed = total > 0 ? Math.max(0, total - currentPaid) : addAmt;
+    const finalPay = total > 0 ? Math.min(addAmt, maxAllowed) : addAmt;
+    if (finalPay <= 0) return;
+
+    const nowIso = new Date().toISOString();
+    const nextDeposit = currentPaid + finalPay;
+
+    setData((prev) => ({
+      ...prev,
+      repairs: prev.repairs.map((r) => {
+        if (r.id !== selectedRepairDetail.id) return r;
+        const existingPayments = Array.isArray(r.payments) ? r.payments : [];
+        return {
+          ...r,
+          deposit: nextDeposit,
+          updatedBy: actorLabel,
+          payments: [...existingPayments, { id: Date.now().toString(), amount: finalPay, date: nowIso }],
+        };
+      }),
+    }));
+
+    setSelectedRepairDetail((prev) =>
+      prev
+        ? {
+            ...prev,
+            deposit: nextDeposit,
+            updatedBy: actorLabel,
+            payments: [...(prev.payments || []), { id: Date.now().toString(), amount: finalPay, date: nowIso }],
+          }
+        : null
+    );
+    setExtraDepositInput('');
+    showToast(`Abono de ${formatMoney(finalPay)} registrado`);
+  };
+
+  const confirmDeleteRepair = () => {
+    if (!repairToDelete || !isOwner) return;
+    setData((prev) => ({
+      ...prev,
+      repairs: prev.repairs.filter((r) => r.id !== repairToDelete.id),
+    }));
+    if (selectedRepairDetail?.id === repairToDelete.id) setSelectedRepairDetail(null);
+    setRepairToDelete(null);
+    showToast('Registro eliminado');
+  };
+
+  // --- Apartado Realizar Pedido (solo costo total) ---
+  const handleAddPurchaseOrder = (e) => {
+    e.preventDefault();
+    setOrderFormError('');
+
+    if (!orderItemName.trim()) {
+      setOrderFormError('Escribe o selecciona el repuesto o celular que vas a pedir.');
+      return;
+    }
+
+    const qty = Math.max(1, Number(orderQuantity) || 1);
+    const totalCost = parseMoneyInput(orderCost);
+
+    const newOrder = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      itemName: orderItemName.trim(),
+      clientRef: orderClientRef.trim(),
+      supplier: isOwner ? orderSupplier.trim() : '',
+      quantity: qty,
+      totalCost,
+      status: 'pendiente',
+      notes: orderNotes.trim(),
+      createdAt: new Date().toISOString(),
+      createdBy: actorLabel,
+    };
+
+    setData((prev) => ({
+      ...prev,
+      orders: [newOrder, ...prev.orders],
+    }));
+
+    setOrderItemName('');
+    setOrderClientRef('');
+    setOrderSupplier('');
+    setOrderQuantity('1');
+    setOrderCost('');
+    setOrderNotes('');
+    showToast('Pedido agregado a la lista');
+  };
+
+  const handleCycleOrderStatus = (orderId, nextStatus) => {
+    setData((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o)),
+    }));
+    if (selectedOrderDetail?.id === orderId) {
+      setSelectedOrderDetail((prev) => (prev ? { ...prev, status: nextStatus } : null));
+    }
+  };
+
+  const toggleOrderSelectionForGroup = (orderId) => {
+    setSelectedOrderIdsForGroup((prev) =>
+      prev.includes(orderId) ? prev.filter((id) => id !== orderId) : [...prev, orderId]
+    );
+  };
+
+  const handleBuildGroupedOrders = (mergeIntoSingleCard = false) => {
+    const selectedList = data.orders.filter((o) => selectedOrderIdsForGroup.includes(o.id));
+    if (selectedList.length < 2) {
+      showToast('Selecciona al menos 2 pedidos para agrupar');
+      return;
+    }
+
+    const totalCostSum = selectedList.reduce((acc, o) => acc + (Number(o.totalCost) || 0), 0);
+    const suppliersSet = isOwner
+      ? Array.from(new Set(selectedList.map((o) => (o.supplier || '').trim()).filter(Boolean)))
+      : [];
+    const combinedSupplier = suppliersSet.join(' / ');
+
+    const lines = [
+      `*LISTA DE PEDIDO — ${data.shopName || 'Dubante de celulares'}*`,
+      isOwner && combinedSupplier ? `Proveedor: ${combinedSupplier}` : null,
+      ...selectedList.map((o, i) => {
+        const qtyTag = Number(o.quantity) > 1 ? `${o.quantity}# ` : '';
+        const refTag = o.clientRef ? ` (${o.clientRef})` : '';
+        const costTag = Number(o.totalCost) > 0 ? ` — ${formatMoney(o.totalCost)}` : '';
+        return `${i + 1}. ${qtyTag}${o.itemName}${refTag}${costTag}`;
+      }),
+      totalCostSum > 0 ? `Costo total: ${formatMoney(totalCostSum)}` : null,
+    ].filter(Boolean);
+
+    const formattedText = lines.join('\n');
+
+    if (mergeIntoSingleCard) {
+      const mergedTitle = selectedList
+        .map((o) => `${Number(o.quantity) > 1 ? `${o.quantity}x ` : ''}${o.itemName}`)
+        .join(' + ');
+      const mergedNotes = selectedList
+        .map((o) => {
+          const parts = [
+            `${Number(o.quantity) > 1 ? `${o.quantity}x ` : ''}${o.itemName}`,
+            o.clientRef ? `Cliente: ${o.clientRef}` : '',
+            o.notes || '',
+          ].filter(Boolean);
+          return parts.join(' - ');
+        })
+        .join(' | ');
+
+      const consolidatedOrder = {
+        id: `${Date.now()}-grp`,
+        itemName: `Pedido agrupado (${selectedList.length} ítems): ${mergedTitle}`,
+        clientRef: selectedList
+          .map((o) => o.clientRef)
+          .filter(Boolean)
+          .join(', '),
+        supplier: combinedSupplier,
+        quantity: 1,
+        totalCost: totalCostSum,
+        status: 'pendiente',
+        notes: mergedNotes,
+        groupedItems: selectedList,
+        createdAt: new Date().toISOString(),
+        createdBy: actorLabel,
+      };
+
+      setData((prev) => ({
+        ...prev,
+        orders: [
+          consolidatedOrder,
+          ...prev.orders.filter((o) => !selectedOrderIdsForGroup.includes(o.id)),
+        ],
+      }));
+      setGroupSelectMode(false);
+      setSelectedOrderIdsForGroup([]);
+      copyTextToClipboard(formattedText, 'Pedidos unificados en 1 y copiados');
+      return;
+    }
+
+    setGroupedOrdersSummaryModal({
+      items: selectedList,
+      totalCostSum,
+      combinedSupplier,
+      formattedText,
+    });
+  };
+
+  const confirmDeleteOrder = () => {
+    if (!orderToDelete || !isOwner) return;
+    setData((prev) => ({
+      ...prev,
+      orders: prev.orders.filter((o) => o.id !== orderToDelete.id),
+    }));
+    if (selectedOrderDetail?.id === orderToDelete.id) setSelectedOrderDetail(null);
+    setOrderToDelete(null);
+    showToast('Pedido eliminado');
+  };
+
+  // --- Apartado Pedidos AliExpress / China ---
+  const handleAddChinaOrder = (e) => {
+    e.preventDefault();
+    setChinaFormError('');
+    if (!chinaItemName.trim()) {
+      setChinaFormError('Escribe qué quieres comprar en AliExpress / China.');
+      return;
+    }
+    const newChina = {
+      id: `${Date.now()}-cn`,
+      itemName: chinaItemName.trim(),
+      quantity: Math.max(1, Number(chinaQuantity) || 1),
+      estPrice: parseMoneyInput(chinaEstPrice),
+      storeOrLink: chinaLinkOrStore.trim(),
+      notes: chinaNotes.trim(),
+      status: 'por_pedir',
+      createdAt: new Date().toISOString(),
+      createdBy: actorLabel,
+    };
+    setData((prev) => ({
+      ...prev,
+      chinaOrders: [newChina, ...prev.chinaOrders],
+    }));
+    setChinaItemName('');
+    setChinaQuantity('1');
+    setChinaEstPrice('');
+    setChinaLinkOrStore('');
+    setChinaNotes('');
+    showToast('Agregado a Pedidos AliExpress / China');
+  };
+
+  const handleCycleChinaStatus = (chinaId, nextStatus) => {
+    setData((prev) => ({
+      ...prev,
+      chinaOrders: prev.chinaOrders.map((c) => (c.id === chinaId ? { ...c, status: nextStatus } : c)),
+    }));
+  };
+
+  const confirmDeleteChinaOrder = () => {
+    if (!chinaToDelete || !isOwner) return;
+    setData((prev) => ({
+      ...prev,
+      chinaOrders: prev.chinaOrders.filter((c) => c.id !== chinaToDelete.id),
+    }));
+    setChinaToDelete(null);
+    showToast('Pedido de AliExpress eliminado');
+  };
+
+  // --- Apartado Lista de Deseos ---
+  const handleAddWish = (e) => {
+    e.preventDefault();
+    setWishFormError('');
+    if (!wishNameInput.trim()) {
+      setWishFormError('Escribe qué deseas comprar más adelante.');
+      return;
+    }
+    const newWish = {
+      id: `${Date.now()}-wish`,
+      name: wishNameInput.trim(),
+      estPrice: parseMoneyInput(wishPriceInput),
+      notes: wishNotesInput.trim(),
+      createdAt: new Date().toISOString(),
+      createdBy: actorLabel,
+    };
+    setData((prev) => ({
+      ...prev,
+      wishes: [newWish, ...prev.wishes],
+    }));
+    setWishNameInput('');
+    setWishPriceInput('');
+    setWishNotesInput('');
+    showToast('Agregado a tu Lista de Deseos');
+  };
+
+  const handleMoveWishToChinaOrder = (wish) => {
+    const newChina = {
+      id: `${Date.now()}-cn-from-wish`,
+      itemName: wish.name,
+      quantity: 1,
+      estPrice: Number(wish.estPrice) || 0,
+      storeOrLink: 'AliExpress',
+      notes: wish.notes || 'Pasado desde Lista de Deseos',
+      status: 'por_pedir',
+      createdAt: new Date().toISOString(),
+      createdBy: actorLabel,
+    };
+    setData((prev) => ({
+      ...prev,
+      wishes: prev.wishes.filter((w) => w.id !== wish.id),
+      chinaOrders: [newChina, ...prev.chinaOrders],
+    }));
+    showToast(`"${wish.name}" pasó a Pedidos AliExpress / China`);
+  };
+
+  const confirmDeleteWish = () => {
+    if (!wishToDelete || !isOwner) return;
+    setData((prev) => ({
+      ...prev,
+      wishes: prev.wishes.filter((w) => w.id !== wishToDelete.id),
+    }));
+    setWishToDelete(null);
+    showToast('Deseo eliminado');
+  };
+
+  // --- Apartado Celulares (Inventario y Venta) ---
+  const handleAddPhoneToStock = (e) => {
+    e.preventDefault();
+    setPhoneFormError('');
+
+    if (!phoneModelInput.trim()) {
+      setPhoneFormError('Escribe o selecciona el modelo del celular.');
+      return;
+    }
+
+    const salePrice = parseMoneyInput(phoneSalePriceInput);
+    if (!salePrice || salePrice <= 0) {
+      setPhoneFormError('Escribe el precio de venta del celular.');
+      return;
+    }
+
+    const costPrice = parseMoneyInput(phoneCostInput);
+
+    const newPhone = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      model: phoneModelInput.trim(),
+      specs: phoneSpecsInput.trim(),
+      costPrice,
+      salePrice,
+      notes: phoneNotesInput.trim(),
+      status: 'disponible',
+      createdAt: new Date().toISOString(),
+      createdBy: actorLabel,
+      soldAt: null,
+      buyerName: '',
+    };
+
+    setData((prev) => ({
+      ...prev,
+      phones: [newPhone, ...prev.phones],
+    }));
+
+    setPhoneModelInput('');
+    setPhoneSpecsInput('');
+    setPhoneCostInput('');
+    setPhoneSalePriceInput('');
+    setPhoneNotesInput('');
+    showToast('Celular agregado al inventario');
+  };
+
+  const openSellPhoneModal = (phone) => {
+    setPhoneToSell(phone);
+    setSellBuyerName('');
+    setSellFinalPrice(Number(phone.salePrice || 0).toLocaleString('es-CO'));
+  };
+
+  const handleConfirmSellPhone = (e) => {
+    e.preventDefault();
+    if (!phoneToSell) return;
+
+    const finalPrice = parseMoneyInput(sellFinalPrice) || Number(phoneToSell.salePrice) || 0;
+    const nowIso = new Date().toISOString();
+    const buyer = sellBuyerName.trim();
+
+    const saleRecord = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      phoneId: phoneToSell.id,
+      model: phoneToSell.model,
+      specs: phoneToSell.specs || '',
+      salePrice: finalPrice,
+      costPrice: Number(phoneToSell.costPrice) || 0,
+      buyerName: buyer,
+      soldAt: nowIso,
+      soldBy: actorLabel,
+    };
+
+    setData((prev) => ({
+      ...prev,
+      phones: prev.phones.map((p) =>
+        p.id === phoneToSell.id
+          ? {
+              ...p,
+              status: 'vendido',
+              salePrice: finalPrice,
+              buyerName: buyer,
+              soldAt: nowIso,
+            }
+          : p
+      ),
+      phoneSales: [saleRecord, ...prev.phoneSales],
+    }));
+
+    setPhoneToSell(null);
+    showToast(`¡Vendido! ${phoneToSell.model} por ${formatMoney(finalPrice)}`);
+  };
+
+  const confirmDeletePhone = () => {
+    if (!phoneToDelete || !isOwner) return;
+    setData((prev) => ({
+      ...prev,
+      phones: prev.phones.filter((p) => p.id !== phoneToDelete.id),
+    }));
+    setPhoneToDelete(null);
+    showToast('Celular eliminado del inventario');
+  };
+
+  // --- Descargar PDF tipo Factura ---
+  const handleDownloadInvoicePDF = async (rep) => {
+    if (!rep) return;
+    const sanitizeAscii = (str) =>
+      String(str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^\x20-\x7E]/g, ' ')
+        .replace(/\\/g, '\\\\')
+        .replace(/\(/g, '\\(')
+        .replace(/\)/g, '\\)');
+
+    const trayObj = (data.trayOptions || INITIAL_TRAY_OPTIONS).find(
+      (t) => t.id === rep.trayStatus
+    );
+    const total = Number(rep.totalPrice) || 0;
+    const paid = Number(rep.deposit) || 0;
+    const balance = Math.max(0, total - paid);
+    const seq = rep.patternSequence || rep.patternPoints;
+    const lockText =
+      (rep.lockType === 'patron' || rep.passwordType === 'pattern') && Array.isArray(seq) && seq.length > 0
+        ? `Patron puntos: ${seq.join(' -> ')}`
+        : rep.password || 'Sin clave';
+
+    const lines = [
+      { text: `${data.shopName || 'DUBANTE DE CELULARES'} - COMPROBANTE DE SERVICIO`, bold: true, size: 14 },
+      {
+        text: `Orden #${rep.orderNumber} | Fecha: ${formatDateTimeLabel(rep.createdAt)}`,
+        bold: false,
+        size: 9.5,
+      },
+      data.shopPhone || data.shopAddress
+        ? {
+            text: `${data.shopPhone ? `Tel: ${data.shopPhone}  ` : ''}${data.shopAddress ? `Dir: ${data.shopAddress}` : ''}`,
+            bold: false,
+            size: 9,
+          }
+        : null,
+      { text: '--------------------------------------------------------------------------', bold: false, size: 9 },
+      { text: 'DATOS DEL CLIENTE', bold: true, size: 11 },
+      { text: `Cliente: ${rep.clientName}`, bold: false, size: 10 },
+      rep.clientPhone ? { text: `Telefono: ${rep.clientPhone}`, bold: false, size: 10 } : null,
+      rep.clientAddress ? { text: `Direccion: ${rep.clientAddress}`, bold: false, size: 10 } : null,
+      { text: ' ', bold: false, size: 7 },
+      { text: 'DETALLE DEL EQUIPO Y REPARACION', bold: true, size: 11 },
+      { text: `Celular / Modelo: ${rep.deviceModel}`, bold: false, size: 10 },
+      { text: `Arreglo a realizar: ${rep.workDescription}`, bold: true, size: 10 },
+      rep.receivedState ? { text: `Como se recibe: ${rep.receivedState}`, bold: false, size: 10 } : null,
+      { text: `Bandeja / Accesorios: ${trayObj ? trayObj.label : 'Con bandeja SIM'}`, bold: false, size: 10 },
+      { text: `Contrasena / Patron: ${lockText}`, bold: false, size: 10 },
+      rep.notes ? { text: `Notas: ${rep.notes}`, bold: false, size: 9.5 } : null,
+      { text: ' ', bold: false, size: 8 },
+      { text: 'RESUMEN DE VALORES (COP)', bold: true, size: 11 },
+      { text: `Valor total del servicio: ${formatMoney(total)}`, bold: true, size: 10.5 },
+      { text: `Total abonado: ${formatMoney(paid)}`, bold: false, size: 10.5 },
+      { text: `SALDO PENDIENTE: ${formatMoney(balance)}`, bold: true, size: 12 },
+      { text: ' ', bold: false, size: 10 },
+      { text: 'Garantia de 20 dias despues de la entrega. Gracias por confiar en Duban Taller.', bold: false, size: 9 },
+    ].filter(Boolean);
+
+    const ops = [];
+    let cursorY = 795;
+    lines.forEach((item) => {
+      const fontTag = item.bold ? '/F2' : '/F1';
+      const safe = sanitizeAscii(item.text);
+      ops.push(`BT ${fontTag} ${item.size} Tf 42 ${cursorY} Td (${safe}) Tj ET`);
+      cursorY -= item.size + 6;
+    });
+
+    const streamData = ops.join('\n');
+    const objects = [];
+    objects[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+    objects[2] = '<< /Type /Pages /Kids [5 0 R] /Count 1 >>';
+    objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+    objects[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>';
+    objects[5] =
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>';
+    objects[6] = `<< /Length ${streamData.length} >>\nstream\n${streamData}\nendstream`;
+
+    let pdf = '%PDF-1.4\n';
+    const offsets = [0];
+    for (let id = 1; id < objects.length; id += 1) {
+      offsets[id] = pdf.length;
+      pdf += `${id} 0 obj\n${objects[id]}\nendobj\n`;
+    }
+    const xrefPos = pdf.length;
+    pdf += `xref\n0 ${objects.length}\n0000000000 65535 f \n`;
+    for (let id = 1; id < objects.length; id += 1) {
+      pdf += `${String(offsets[id]).padStart(10, '0')} 00000 n \n`;
+    }
+    pdf += `trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
+
+    const bytes = new Uint8Array(pdf.length);
+    for (let i = 0; i < pdf.length; i += 1) bytes[i] = pdf.charCodeAt(i) & 0xff;
+
+    const fileName = `Factura-DubanTaller-Orden-${rep.orderNumber}.pdf`;
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+
+    try {
+      const file = new File([blob], fileName, { type: 'application/pdf' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: fileName });
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  // --- Exportar / Importar Respaldo JSON ---
+  const handleExportBackup = () => {
+    const nowIso = new Date().toISOString();
+    const stamp = getStampFilePart(new Date());
+    const payload = { ...data, lastBackupAt: nowIso };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `duban-taller-respaldo-${stamp}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setData((prev) => ({ ...prev, lastBackupAt: nowIso }));
+    showToast('Respaldo JSON guardado');
+  };
+
+  const handleImportBackup = (e) => {
+    if (!isOwner) return;
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const parsed = JSON.parse(String(ev.target?.result || '{}'));
+        setData((prev) => normalizeStoredData({ ...prev, ...parsed }));
+        showToast('Datos restaurados y sincronizados');
+      } catch {
+        showToast('Archivo de respaldo no válido');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  // --- Filtrado y ordenamiento avanzado en Todos los movimientos ---
+  const filteredMovements = useMemo(() => {
+    const q = movSearch.trim().toLowerCase();
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const sevenDaysAgo = startOfToday - 6 * 24 * 60 * 60 * 1000;
+    const thirtyDaysAgo = startOfToday - 29 * 24 * 60 * 60 * 1000;
+
+    const list = unifiedMovements.filter((item) => {
+      if (movCategoryFilter !== 'todos' && item.kind !== movCategoryFilter) return false;
+      if (movStatusFilter !== 'todos' && item.status !== movStatusFilter) return false;
+      if (movBalanceFilter === 'con_saldo' && item.pending <= 0) return false;
+      if (movBalanceFilter === 'pagado' && item.pending > 0) return false;
+
+      if (movDateFilter !== 'todos') {
+        const t = new Date(item.date || 0).getTime();
+        if (Number.isNaN(t)) return false;
+        if (movDateFilter === 'hoy' && getLocalDayKey(new Date(item.date)) !== currentDayKey) return false;
+        if (movDateFilter === '7d' && t < sevenDaysAgo) return false;
+        if (movDateFilter === '30d' && t < thirtyDaysAgo) return false;
+      }
+
+      if (!q) return true;
+      const extraText = item.rawRepair
+        ? `${item.rawRepair.clientPhone || ''} ${item.rawRepair.clientAddress || ''} ${item.rawRepair.notes || ''}`
+        : item.rawOrder
+        ? `${item.rawOrder.clientRef || ''} ${item.rawOrder.notes || ''}`
+        : '';
+      return `${item.title} ${item.subtitle} ${extraText}`.toLowerCase().includes(q);
+    });
+
+    if (movSortOrder === 'recientes') {
+      return [...list].sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
+    }
+    if (movSortOrder === 'mayor_saldo') {
+      return [...list].sort((a, b) => b.pending - a.pending);
+    }
+    return list;
+  }, [
+    unifiedMovements,
+    movSearch,
+    movCategoryFilter,
+    movStatusFilter,
+    movBalanceFilter,
+    movDateFilter,
+    movSortOrder,
+    currentDayKey,
+  ]);
+
+  const filteredOrders = useMemo(() => {
+    if (orderFilter === 'todos') return data.orders;
+    return data.orders.filter((o) => o.status === orderFilter);
+  }, [data.orders, orderFilter]);
+
+  const filteredChinaOrders = useMemo(() => {
+    if (chinaFilter === 'todos') return data.chinaOrders;
+    return data.chinaOrders.filter((c) => c.status === chinaFilter);
+  }, [data.chinaOrders, chinaFilter]);
+
+  const filteredPhones = useMemo(() => {
+    if (phoneFilter === 'todos') return data.phones;
+    return data.phones.filter((p) => p.status === phoneFilter);
+  }, [data.phones, phoneFilter]);
+
+  const activeMovFiltersCount = useMemo(() => {
+    let count = 0;
+    if (movCategoryFilter !== 'todos') count += 1;
+    if (movStatusFilter !== 'todos') count += 1;
+    if (movBalanceFilter !== 'todos') count += 1;
+    if (movDateFilter !== 'todos') count += 1;
+    if (movSearch.trim()) count += 1;
+    return count;
+  }, [movCategoryFilter, movStatusFilter, movBalanceFilter, movDateFilter, movSearch]);
+
+  // --- Pantalla de carga inicial de sesión ---
+  if (authLoading) {
+    return (
+      <div
+        style={{
+          minHeight: '100dvh',
+          backgroundColor: theme.bg,
+          color: theme.textPrimary,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '10px',
+          fontFamily: fontStack,
+        }}
+      >
+        <div
+          style={{
+            width: '44px',
+            height: '44px',
+            borderRadius: '14px',
+            background: theme.iconCircleBg,
+            color: '#FFFFFF',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontWeight: 800,
+            fontSize: '16px',
+          }}
+        >
+          DT
+        </div>
+        <div style={{ fontSize: '13px', color: theme.textSecondary }}>Verificando acceso del taller...</div>
+      </div>
+    );
+  }
+
+  // --- Pantalla de Inicio de Sesión: solo Dueño y Trabajador + correo libre ---
+  if (!sessionUser) {
+    return (
+      <div
+        style={{
+          minHeight: '100dvh',
+          backgroundColor: theme.bg,
+          color: theme.textPrimary,
+          fontFamily: fontStack,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '20px',
+          boxSizing: 'border-box',
+        }}
+      >
+        <form
+          onSubmit={handleLoginSubmit}
+          style={{
+            width: '100%',
+            maxWidth: '390px',
+            background: theme.card,
+            border: `1.5px solid ${theme.borderStrong}`,
+            borderRadius: '24px',
+            padding: '22px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px',
+            boxShadow: theme.heroShadow,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '11px' }}>
+            <div
+              style={{
+                width: '42px',
+                height: '42px',
+                borderRadius: '13px',
+                background: theme.iconCircleBg,
+                color: '#FFFFFF',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontWeight: 800,
+                fontSize: '16px',
+                flexShrink: 0,
+              }}
+            >
+              DT
+            </div>
+            <div>
+              <div style={{ fontSize: '18px', fontWeight: 800 }}>Duban Taller</div>
+              <div style={{ fontSize: '11.5px', color: theme.accentGreenText, fontWeight: 700 }}>
+                Acceso protegido • {APP_VERSION}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ fontSize: '12px', color: theme.textSecondary, lineHeight: 1.45 }}>
+            Elige tu acceso e ingresa tu correo y contraseña.
+          </div>
+
+          {/* Solo Dueño y Trabajador */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={() => handleSelectRoleMode('dueno')}
+              style={{
+                padding: '11px 8px',
+                borderRadius: '12px',
+                border:
+                  selectedRoleMode === 'dueno'
+                    ? `1.5px solid ${theme.accentGreenBright}`
+                    : `1px solid ${theme.border}`,
+                backgroundColor: selectedRoleMode === 'dueno' ? theme.accentGreenSoft : theme.cardSubtle,
+                color: selectedRoleMode === 'dueno' ? theme.accentGreenText : theme.textSecondary,
+                fontSize: '13px',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              Dueño
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectRoleMode('trabajador')}
+              style={{
+                padding: '11px 8px',
+                borderRadius: '12px',
+                border:
+                  selectedRoleMode === 'trabajador'
+                    ? `1.5px solid ${theme.accentGreenBright}`
+                    : `1px solid ${theme.border}`,
+                backgroundColor:
+                  selectedRoleMode === 'trabajador' ? theme.accentGreenSoft : theme.cardSubtle,
+                color: selectedRoleMode === 'trabajador' ? theme.accentGreenText : theme.textSecondary,
+                fontSize: '13px',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              Trabajador
+            </button>
+          </div>
+
+          {loginError && (
+            <div
+              style={{
+                backgroundColor: theme.dangerBg,
+                border: `1px solid ${theme.danger}`,
+                color: theme.danger,
+                borderRadius: '11px',
+                padding: '9px 11px',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                lineHeight: 1.4,
+              }}
+            >
+              {loginError}
+            </div>
+          )}
+
+          <div>
+            <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
+              Correo electrónico
+            </label>
+            <input
+              type="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              placeholder="Escribe el correo registrado"
+              value={loginEmail}
+              onChange={(e) => {
+                setLoginEmail(e.target.value);
+                if (loginError) setLoginError('');
+              }}
+              style={baseInputStyle}
+            />
+          </div>
+
+          <div>
+            <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
+              Contraseña
+            </label>
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <input
+                type={showLoginPass ? 'text' : 'password'}
+                autoCapitalize="none"
+                autoCorrect="off"
+                placeholder="Escribe tu contraseña"
+                value={loginPassword}
+                onChange={(e) => {
+                  setLoginPassword(e.target.value);
+                  if (loginError) setLoginError('');
+                }}
+                style={{ ...baseInputStyle, paddingRight: '62px' }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowLoginPass((v) => !v)}
+                style={{
+                  position: 'absolute',
+                  right: '8px',
+                  background: 'none',
+                  border: 'none',
+                  color: theme.accentGreenText,
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  padding: '4px 6px',
+                }}
+              >
+                {showLoginPass ? 'Ocultar' : 'Ver'}
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={loginSubmitting}
+            style={{
+              width: '100%',
+              padding: '13px',
+              borderRadius: '13px',
+              border: 'none',
+              backgroundColor: theme.accentGreen,
+              color: '#FFFFFF',
+              fontSize: '14px',
+              fontWeight: 700,
+              cursor: loginSubmitting ? 'wait' : 'pointer',
+              marginTop: '4px',
+            }}
+          >
+            {loginSubmitting ? 'Entrando...' : 'Iniciar sesión'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      onTouchStart={handleScreenTouchStart}
+      onTouchEnd={handleScreenTouchEnd}
+      style={{
+        minHeight: '100dvh',
+        backgroundColor: theme.bg,
+        color: theme.textPrimary,
+        fontFamily: fontStack,
+        paddingBottom: '104px',
+        transition: `background-color 0.32s ${iosEase}, color 0.32s ${iosEase}`,
+      }}
+    >
+      <style>{`
+        @font-face {
+          font-family: 'UberMoveCustom';
+          src: url('/fonts/UberMoveMedium.woff') format('woff'),
+               url('/fonts/UberMoveMedium.ttf') format('truetype'),
+               url('/fonts/UberMoveMedium.otf') format('opentype');
+          font-weight: 400 600;
+          font-style: normal;
+          font-display: swap;
+        }
+        @font-face {
+          font-family: 'UberMoveCustom';
+          src: url('/fonts/UberMoveBold.woff') format('woff'),
+               url('/fonts/UberMoveBold.ttf') format('truetype'),
+               url('/fonts/UberMoveBold.otf') format('opentype');
+          font-weight: 700 800;
+          font-style: normal;
+          font-display: swap;
+        }
+        * {
+          font-family: ${fontStack};
+        }
+        @keyframes iosTabEnter {
+          from { opacity: 0; transform: translateY(10px) scale(0.99); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes iosDrawerSlide {
+          from { transform: translateX(-100%); }
+          to { transform: translateX(0); }
+        }
+        @keyframes iosSheetSlide {
+          from { transform: translateY(100%); }
+          to { transform: translateY(0); }
+        }
+        @keyframes iosFadeBackdrop {
+          from { opacity: 0; }
+          to { opacity: 1; }
+        }
+        .ios-screen-enter { animation: iosTabEnter 0.32s ${iosEase}; }
+        .ios-drawer-enter { animation: iosDrawerSlide 0.3s ${iosEase}; }
+        .ios-sheet-enter { animation: iosSheetSlide 0.34s ${iosEase}; }
+        .ios-backdrop-enter { animation: iosFadeBackdrop 0.25s ${iosEase}; }
+        @media print {
+          body * { visibility: hidden !important; }
+          #dubante-invoice-sheet, #dubante-invoice-sheet * { visibility: visible !important; }
+          #dubante-invoice-sheet {
+            position: absolute !important;
+            inset: 0 !important;
+            background: #FFFFFF !important;
+            color: #0F172A !important;
+            padding: 18px !important;
+          }
+          .no-print-btn { display: none !important; }
+        }
+      `}</style>
+
+      {/* Toast flotante */}
+      {toastMsg && (
+        <div
+          className="ios-screen-enter"
+          style={{
+            position: 'fixed',
+            top: 'calc(18px + env(safe-area-inset-top))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 95,
+            backgroundColor: theme.accentGreen,
+            color: '#FFFFFF',
+            padding: '10px 16px',
+            borderRadius: '999px',
+            fontSize: '12px',
+            fontWeight: 700,
+            boxShadow: '0 10px 25px rgba(0,0,0,0.45)',
+            whiteSpace: 'nowrap',
+            maxWidth: '90vw',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+        >
+          {toastMsg}
+        </div>
+      )}
+
+      {/* Menú lateral deslizable */}
+      {drawerOpen && (
+        <div
+          className="ios-backdrop-enter"
+          onClick={() => setDrawerOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 70,
+            backgroundColor: 'rgba(0, 0, 0, 0.72)',
+            display: 'flex',
+          }}
+        >
+          <aside
+            className="ios-drawer-enter"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '272px',
+              maxWidth: '84vw',
+              height: '100%',
+              backgroundColor: theme.cardSolid,
+              borderRight: `1px solid ${theme.borderStrong}`,
+              paddingTop: 'calc(34px + env(safe-area-inset-top))',
+              paddingRight: '18px',
+              paddingBottom: '24px',
+              paddingLeft: '18px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+              boxSizing: 'border-box',
+              overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+                <div
+                  style={{
+                    width: '34px',
+                    height: '34px',
+                    borderRadius: '10px',
+                    background: theme.iconCircleBg,
+                    color: '#FFFFFF',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontWeight: 800,
+                    fontSize: '14px',
+                  }}
+                >
+                  DT
+                </div>
+                <div>
+                  <div style={{ fontSize: '15px', fontWeight: 800 }}>Duban Taller</div>
+                  <div style={{ fontSize: '10.5px', color: theme.accentGreenText, fontWeight: 700 }}>
+                    {actorLabel}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: theme.textSecondary,
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div
+              style={{
+                fontSize: '10.5px',
+                color: theme.textMuted,
+                backgroundColor: theme.cardSubtle,
+                border: `1px solid ${theme.border}`,
+                borderRadius: '10px',
+                padding: '7px 10px',
+                marginBottom: '4px',
+              }}
+            >
+              {sessionUser?.email} •{' '}
+              <span style={{ color: syncStatus === 'synced' ? theme.success : theme.warning, fontWeight: 700 }}>
+                {syncStatus === 'synced'
+                  ? 'Nube sincronizada'
+                  : syncStatus === 'syncing'
+                  ? 'Sincronizando...'
+                  : 'Modo local'}
+              </span>
+            </div>
+
+            {[
+              { id: 'reparaciones', label: 'Taller (Principal)', ownerOnly: false },
+              { id: 'movimientos', label: 'Todos los movimientos', ownerOnly: false },
+              { id: 'pedidos', label: 'Realizar pedido (Ahora / China)', ownerOnly: false },
+              { id: 'deseos', label: `Lista de deseos (${data.wishes.length})`, ownerOnly: false },
+              { id: 'celulares', label: 'Celulares en venta', ownerOnly: false },
+              { id: 'estadisticas', label: 'Estadísticas', ownerOnly: true },
+              {
+                id: 'config',
+                label: isOwner ? 'Configuración y predeterminados' : 'Apariencia y sesión',
+                ownerOnly: false,
+              },
+            ]
+              .filter((item) => !item.ownerOnly || isOwner)
+              .map((item) => {
+                const isCurrent = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setDrawerOpen(false);
+                    }}
+                    style={{
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '11px 13px',
+                      borderRadius: '12px',
+                      border: isCurrent ? `1px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                      backgroundColor: isCurrent ? theme.accentGreenSoft : theme.cardSubtle,
+                      color: isCurrent ? theme.accentGreenText : theme.textPrimary,
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              style={{
+                width: '100%',
+                marginTop: '8px',
+                padding: '11px 13px',
+                borderRadius: '12px',
+                border: `1px solid ${theme.danger}`,
+                backgroundColor: theme.dangerBg,
+                color: theme.danger,
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Cerrar sesión
+            </button>
+          </aside>
+        </div>
+      )}
+
+      {/* Header superior con ícono de 3 rayitas */}
+      <header
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 20,
+          backgroundColor: theme.headerBg,
+          borderBottom: `1px solid ${theme.border}`,
+          paddingTop: 'calc(28px + env(safe-area-inset-top))',
+          paddingRight: '18px',
+          paddingBottom: '14px',
+          paddingLeft: '18px',
+        }}
+      >
+        <div
+          style={{
+            maxWidth: '480px',
+            margin: '0 auto',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '11px' }}>
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              title="Abrir menú"
+              style={{
+                padding: 0,
+                border: `1px solid ${theme.borderStrong}`,
+                borderRadius: '11px',
+                backgroundColor: theme.cardSubtle,
+                color: theme.textPrimary,
+                width: '38px',
+                height: '38px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                flexShrink: 0,
+              }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round">
+                <line x1="4" y1="7" x2="20" y2="7" />
+                <line x1="4" y1="12" x2="20" y2="12" />
+                <line x1="4" y1="17" x2="20" y2="17" />
+              </svg>
+            </button>
+
+            <div>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px' }}>
+                <span style={{ fontSize: '17px', fontWeight: 800, letterSpacing: '-0.3px' }}>
+                  {data.shopName || 'Dubante de celulares'}
+                </span>
+                <span style={{ fontSize: '10px', fontWeight: 600, color: theme.textMuted }}>
+                  {APP_VERSION}
+                </span>
+              </div>
+              <div style={{ fontSize: '11.5px', color: theme.textSecondary, display: 'flex', alignItems: 'center', gap: '5px' }}>
+                <span>{actorLabel}</span>
+                <span
+                  style={{
+                    width: '7px',
+                    height: '7px',
+                    borderRadius: '50%',
+                    backgroundColor:
+                      syncStatus === 'synced'
+                        ? '#25D366'
+                        : syncStatus === 'syncing'
+                        ? '#FBBF24'
+                        : '#94A3B8',
+                    display: 'inline-block',
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setHideAmounts((h) => !h)}
+            title={hideAmounts ? 'Mostrar valores' : 'Ocultar valores'}
+            style={{
+              width: '38px',
+              height: '38px',
+              borderRadius: '50%',
+              backgroundColor: theme.cardSubtle,
+              border: `1px solid ${theme.border}`,
+              color: theme.textPrimary,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+            }}
+          >
+            {hideAmounts ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                <line x1="1" y1="1" x2="23" y2="23" />
+              </svg>
+            ) : (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Contenedor principal */}
+      <main
+        key={activeTab}
+        className="ios-screen-enter"
+        style={{ maxWidth: '480px', margin: '0 auto', padding: '16px' }}
+      >
+        {/* ================= PESTAÑA 1: TALLER (PRINCIPAL) ================= */}
+        {activeTab === 'reparaciones' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {/* Cuadro Principal Hero */}
+            <section
+              style={{
+                background: theme.heroCard,
+                border: `1.5px solid ${theme.heroBorder}`,
+                borderRadius: '20px',
+                padding: '18px',
+                boxShadow: theme.heroShadow,
+                transition: `all 0.3s ${iosEase}`,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    letterSpacing: '0.8px',
+                    color: theme.heroLabel,
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Ingresos / Abonos de hoy
+                </span>
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    color: '#A7F3D0',
+                    backgroundColor: 'rgba(37, 211, 102, 0.22)',
+                    border: '1px solid rgba(37, 211, 102, 0.4)',
+                    padding: '4px 10px',
+                    borderRadius: '999px',
+                  }}
+                >
+                  {summaryMetrics.activeRepairsCount} en taller
+                </span>
+              </div>
+
+              <div style={{ marginBottom: '14px' }}>
+                {hideAmounts ? (
+                  <span style={{ fontSize: '30px', fontWeight: 800, color: '#FFFFFF' }}>••••••</span>
+                ) : (
+                  <span
+                    style={{
+                      fontSize: '30px',
+                      fontWeight: 800,
+                      letterSpacing: '-0.8px',
+                      background: theme.silverGradient,
+                      WebkitBackgroundClip: 'text',
+                      WebkitTextFillColor: 'transparent',
+                    }}
+                  >
+                    {formatMoney(summaryMetrics.todayCollected)}
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                {(isOwner
+                  ? data.heroSlots || ['pendingBalance', 'deliveredCount']
+                  : workerVisibleSlots
+                ).map((slotKey, index) => {
+                  const slotInfo = getHeroSlotDisplay(slotKey);
+                  return (
+                    <div
+                      key={`${slotKey}-${index}`}
+                      style={{
+                        backgroundColor: theme.heroSubCard,
+                        border: `1px solid ${theme.heroSubBorder}`,
+                        borderRadius: '14px',
+                        padding: '11px 12px',
+                      }}
+                    >
+                      <div style={{ fontSize: '11px', color: theme.heroMuted, marginBottom: '3px' }}>
+                        {slotInfo.label}
+                      </div>
+                      <div style={{ fontSize: '15px', fontWeight: 700, color: slotInfo.color }}>
+                        {slotInfo.value}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Botones directos: Arreglo y Realizar pedido */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={openNewRepairModal}
+                style={{
+                  width: '100%',
+                  padding: '14px 12px',
+                  borderRadius: '16px',
+                  border: 'none',
+                  backgroundColor: theme.accentGreen,
+                  color: '#FFFFFF',
+                  fontSize: '14px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  boxShadow: '0 8px 20px rgba(0, 168, 132, 0.35)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                }}
+              >
+                <span style={{ fontSize: '18px', lineHeight: 1 }}>+</span> Arreglo
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('pedidos')}
+                style={{
+                  width: '100%',
+                  padding: '14px 10px',
+                  borderRadius: '16px',
+                  border: `1.5px solid ${theme.accentGreenBright}`,
+                  backgroundColor: theme.accentGreenSoft,
+                  color: theme.accentGreenText,
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Realizar pedido ({summaryMetrics.pendingOrdersCount})
+              </button>
+            </div>
+
+            {/* Encabezado de Movimientos recientes (máximo 3 en Inicio) */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px' }}>
+              <span style={{ fontSize: '15px', fontWeight: 800 }}>Movimientos y trabajos</span>
+              <span style={{ fontSize: '11px', color: theme.textMuted }}>
+                {unifiedMovements.length > 3
+                  ? `Mostrando 3 de ${unifiedMovements.length}`
+                  : `${unifiedMovements.length} en total`}
+              </span>
+            </div>
+
+            {unifiedMovements.length === 0 ? (
+              <div
+                style={{
+                  background: theme.card,
+                  border: `1px solid ${theme.border}`,
+                  borderRadius: '18px',
+                  padding: '22px 16px',
+                  textAlign: 'center',
+                  color: theme.textMuted,
+                  fontSize: '13px',
+                }}
+              >
+                Aún no hay movimientos ni reparaciones. Toca "+ Arreglo" o el botón "+" grande de abajo para empezar.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {unifiedMovements.slice(0, 3).map((mov) => {
+                  if (mov.kind === 'reparacion' && mov.rawRepair) {
+                    const rep = mov.rawRepair;
+                    const statusMeta =
+                      REPAIR_STATUSES.find((s) => s.id === rep.status) || REPAIR_STATUSES[0];
+                    const trayMeta = (data.trayOptions || INITIAL_TRAY_OPTIONS).find(
+                      (t) => t.id === rep.trayStatus
+                    );
+                    const total = Number(rep.totalPrice) || 0;
+                    const paid = Number(rep.deposit) || 0;
+                    const pending = Math.max(0, total - paid);
+                    const seq = rep.patternSequence || rep.patternPoints;
+                    const hasPattern =
+                      (rep.lockType === 'patron' || rep.passwordType === 'pattern') &&
+                      Array.isArray(seq) &&
+                      seq.length > 0;
+                    const warrantyDaysLeft = getRemainingWarrantyDays(rep);
+
+                    return (
+                      <div
+                        key={mov.uid}
+                        onClick={() => {
+                          setSelectedRepairDetail(rep);
+                          setExtraDepositInput('');
+                        }}
+                        style={{
+                          background: theme.card,
+                          border: `1px solid ${theme.border}`,
+                          borderRadius: '18px',
+                          padding: '14px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '9px',
+                          cursor: 'pointer',
+                          opacity: rep.status === 'entregado' ? 0.86 : 1,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: '11px', fontWeight: 800, color: theme.accentGreenText }}>
+                                #{rep.orderNumber}
+                              </span>
+                              <span style={{ fontSize: '15px', fontWeight: 800, color: theme.textPrimary }}>
+                                {rep.clientName}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: '13px', fontWeight: 700, color: theme.textSecondary, marginTop: '2px' }}>
+                              {rep.deviceModel} — <span style={{ color: theme.textPrimary }}>{rep.workDescription}</span>
+                            </div>
+                          </div>
+
+                          <span
+                            style={{
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              padding: '3px 9px',
+                              borderRadius: '999px',
+                              backgroundColor: statusMeta.bg,
+                              color: statusMeta.color,
+                              whiteSpace: 'nowrap',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {statusMeta.label}
+                          </span>
+                        </div>
+
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                          <span
+                            style={{
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              padding: '3px 8px',
+                              borderRadius: '8px',
+                              backgroundColor:
+                                rep.trayStatus === 'sin_carro' ? theme.warningBg : theme.cardSubtle,
+                              color:
+                                rep.trayStatus === 'sin_carro' ? theme.warning : theme.textSecondary,
+                              border: `1px solid ${theme.border}`,
+                            }}
+                          >
+                            {trayMeta ? trayMeta.label : 'Con bandeja SIM'}
+                          </span>
+
+                          {hasPattern ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPatternViewerRepair({ ...rep, patternSequence: seq });
+                              }}
+                              style={{
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                padding: '3px 9px',
+                                borderRadius: '8px',
+                                border: `1px solid ${theme.accentGreenBright}`,
+                                backgroundColor: theme.accentGreenSoft,
+                                color: theme.accentGreenText,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Ver patrón ({seq.join('-')})
+                            </button>
+                          ) : rep.password ? (
+                            <span
+                              style={{
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                padding: '3px 8px',
+                                borderRadius: '8px',
+                                backgroundColor: theme.accentGreenSoft,
+                                color: theme.accentGreenText,
+                              }}
+                            >
+                              Clave: {rep.password}
+                            </span>
+                          ) : null}
+
+                          {warrantyDaysLeft !== null && (
+                            <span
+                              style={{
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                                padding: '3px 8px',
+                                borderRadius: '8px',
+                                backgroundColor: theme.cardSubtle,
+                                color: theme.textMuted,
+                              }}
+                            >
+                              Garantía: {warrantyDaysLeft}d
+                            </span>
+                          )}
+                        </div>
+
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(3, 1fr)',
+                            gap: '6px',
+                            backgroundColor: theme.cardSubtle,
+                            borderRadius: '11px',
+                            padding: '8px 10px',
+                            fontSize: '11px',
+                          }}
+                        >
+                          <div>
+                            <div style={{ color: theme.textMuted }}>Total</div>
+                            <div style={{ fontWeight: 700, color: theme.textPrimary }}>{renderMoney(total)}</div>
+                          </div>
+                          <div>
+                            <div style={{ color: theme.textMuted }}>Abono</div>
+                            <div style={{ fontWeight: 700, color: theme.success }}>{renderMoney(paid)}</div>
+                          </div>
+                          <div>
+                            <div style={{ color: theme.textMuted }}>Saldo</div>
+                            <div style={{ fontWeight: 800, color: pending > 0 ? theme.danger : theme.success }}>
+                              {renderMoney(pending)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '6px', paddingTop: '2px' }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleCopyRepairInfo(rep)}
+                            style={{
+                              padding: '8px 10px',
+                              borderRadius: '10px',
+                              border: `1px solid ${theme.accentGreenBright}`,
+                              backgroundColor: theme.accentGreenSoft,
+                              color: theme.accentGreenText,
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Copiar datos
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setInvoiceRepair(rep)}
+                            style={{
+                              padding: '8px 10px',
+                              borderRadius: '10px',
+                              border: `1px solid ${theme.borderStrong}`,
+                              backgroundColor: theme.cardSubtle,
+                              color: theme.textPrimary,
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Factura / PDF
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openEditRepairModal(rep)}
+                            style={{
+                              padding: '8px 11px',
+                              borderRadius: '10px',
+                              border: `1px solid ${theme.border}`,
+                              backgroundColor: theme.cardSubtle,
+                              color: theme.textSecondary,
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Editar
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={mov.uid}
+                      onClick={() => setActiveTab(mov.kind === 'venta_celular' ? 'celulares' : 'pedidos')}
+                      style={{
+                        background: theme.card,
+                        border: `1px solid ${theme.border}`,
+                        borderRadius: '16px',
+                        padding: '13px 14px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '10px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '14px', fontWeight: 700 }}>{mov.title}</div>
+                        <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '2px' }}>
+                          {mov.subtitle}
+                        </div>
+                        <div style={{ fontSize: '11px', color: theme.textMuted, marginTop: '2px' }}>
+                          {formatDateTimeLabel(mov.date)}
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: '14px',
+                          fontWeight: 800,
+                          color: mov.kind === 'venta_celular' ? theme.success : theme.warning,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {mov.kind === 'venta_celular' ? '+' : ''}
+                        {renderMoney(mov.amount)}
+                      </span>
+                    </div>
+                  );
+                })}
+
+                {unifiedMovements.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('movimientos')}
+                    style={{
+                      width: '100%',
+                      marginTop: '2px',
+                      padding: '12px',
+                      borderRadius: '14px',
+                      border: `1.5px solid ${theme.accentGreenBright}`,
+                      backgroundColor: theme.accentGreenSoft,
+                      color: theme.accentGreenText,
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Ver más ({unifiedMovements.length - 3} movimientos más)
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= PESTAÑA DEDICADA: TODOS LOS MOVIMIENTOS CON FILTROS ================= */}
+        {activeTab === 'movimientos' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+              <div>
+                <h2 style={{ fontSize: '19px', fontWeight: 800, margin: 0 }}>Todos los movimientos</h2>
+                <p style={{ fontSize: '12px', color: theme.textSecondary, margin: '3px 0 0' }}>
+                  {filteredMovements.length} {filteredMovements.length === 1 ? 'resultado' : 'resultados'} • Entregados al final (20d garantía)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('reparaciones')}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: '10px',
+                  border: `1px solid ${theme.borderStrong}`,
+                  backgroundColor: theme.cardSolid,
+                  color: theme.textPrimary,
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                ← Inicio
+              </button>
+            </div>
+
+            <div
+              style={{
+                background: theme.card,
+                border: `1px solid ${theme.border}`,
+                borderRadius: '16px',
+                padding: '12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+              }}
+            >
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <input
+                  type="text"
+                  placeholder="Buscar cliente, teléfono, celular, # orden o pedido..."
+                  value={movSearch}
+                  onChange={(e) => setMovSearch(e.target.value)}
+                  style={{ ...baseInputStyle, flex: 1 }}
+                />
+                {activeMovFiltersCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMovSearch('');
+                      setMovCategoryFilter('todos');
+                      setMovStatusFilter('todos');
+                      setMovBalanceFilter('todos');
+                      setMovDateFilter('todos');
+                    }}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: '10px',
+                      border: `1px solid ${theme.danger}`,
+                      backgroundColor: theme.dangerBg,
+                      color: theme.danger,
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    Limpiar ({activeMovFiltersCount})
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
+                {[
+                  { id: 'todos', label: 'Todos' },
+                  { id: 'reparacion', label: 'Arreglos' },
+                  { id: 'venta_celular', label: 'Ventas' },
+                  { id: 'pedido', label: 'Pedidos' },
+                ].map((cat) => {
+                  const active = movCategoryFilter === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setMovCategoryFilter(cat.id)}
+                      style={{
+                        padding: '7px 4px',
+                        borderRadius: '10px',
+                        border: active ? `1.5px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                        backgroundColor: active ? theme.accentGreenSoft : theme.cardSubtle,
+                        color: active ? theme.accentGreenText : theme.textSecondary,
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {cat.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                <select
+                  value={movBalanceFilter}
+                  onChange={(e) => setMovBalanceFilter(e.target.value)}
+                  style={{ ...baseInputStyle, padding: '8px 9px', fontSize: '12px' }}
+                >
+                  <option value="todos">Todos los saldos</option>
+                  <option value="con_saldo">Con saldo pendiente</option>
+                  <option value="pagado">Pagados al 100%</option>
+                </select>
+
+                <select
+                  value={movDateFilter}
+                  onChange={(e) => setMovDateFilter(e.target.value)}
+                  style={{ ...baseInputStyle, padding: '8px 9px', fontSize: '12px' }}
+                >
+                  <option value="todos">Cualquier fecha</option>
+                  <option value="hoy">Solo hoy</option>
+                  <option value="7d">Últimos 7 días</option>
+                  <option value="30d">Últimos 30 días</option>
+                </select>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                <select
+                  value={movStatusFilter}
+                  onChange={(e) => setMovStatusFilter(e.target.value)}
+                  style={{ ...baseInputStyle, padding: '8px 9px', fontSize: '12px' }}
+                >
+                  <option value="todos">Todos los estados</option>
+                  <option value="recibido">Recibido</option>
+                  <option value="en_proceso">En reparación</option>
+                  <option value="listo">Listo para entregar</option>
+                  <option value="entregado">Entregado (al final)</option>
+                  <option value="vendido">Celular vendido</option>
+                  <option value="pendiente">Pedido por pedir</option>
+                  <option value="encargado">Pedido encargado</option>
+                </select>
+
+                <select
+                  value={movSortOrder}
+                  onChange={(e) => setMovSortOrder(e.target.value)}
+                  style={{ ...baseInputStyle, padding: '8px 9px', fontSize: '12px' }}
+                >
+                  <option value="activos_primero">Orden: Entregados al final</option>
+                  <option value="recientes">Orden: Más recientes</option>
+                  <option value="mayor_saldo">Orden: Mayor saldo pendiente</option>
+                </select>
+              </div>
+            </div>
+
+            {filteredMovements.length === 0 ? (
+              <div
+                style={{
+                  background: theme.card,
+                  border: `1px solid ${theme.border}`,
+                  borderRadius: '16px',
+                  padding: '22px',
+                  textAlign: 'center',
+                  color: theme.textMuted,
+                  fontSize: '13px',
+                }}
+              >
+                No hay movimientos que coincidan con este filtro.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {filteredMovements.map((mov) => {
+                  if (mov.kind === 'reparacion' && mov.rawRepair) {
+                    const rep = mov.rawRepair;
+                    const statusMeta =
+                      REPAIR_STATUSES.find((s) => s.id === rep.status) || REPAIR_STATUSES[0];
+                    const total = Number(rep.totalPrice) || 0;
+                    const paid = Number(rep.deposit) || 0;
+                    const pending = Math.max(0, total - paid);
+                    const seq = rep.patternSequence || rep.patternPoints;
+                    const hasPattern =
+                      (rep.lockType === 'patron' || rep.passwordType === 'pattern') &&
+                      Array.isArray(seq) &&
+                      seq.length > 0;
+                    const warrantyDaysLeft = getRemainingWarrantyDays(rep);
+
+                    return (
+                      <div
+                        key={mov.uid}
+                        onClick={() => {
+                          setSelectedRepairDetail(rep);
+                          setExtraDepositInput('');
+                        }}
+                        style={{
+                          background: theme.card,
+                          border: `1px solid ${theme.border}`,
+                          borderRadius: '16px',
+                          padding: '13px 14px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '7px',
+                          cursor: 'pointer',
+                          opacity: rep.status === 'entregado' ? 0.85 : 1,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ fontSize: '14px', fontWeight: 800 }}>
+                            #{rep.orderNumber} • {rep.clientName}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              backgroundColor: statusMeta.bg,
+                              color: statusMeta.color,
+                            }}
+                          >
+                            {statusMeta.label}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '12px', color: theme.textSecondary }}>
+                          {rep.deviceModel} — {rep.workDescription}
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+                          <span style={{ color: theme.success, fontWeight: 700 }}>Abono: {renderMoney(paid)}</span>
+                          <span style={{ color: pending > 0 ? theme.danger : theme.textMuted, fontWeight: 700 }}>
+                            Saldo: {renderMoney(pending)}
+                          </span>
+                        </div>
+                        {warrantyDaysLeft !== null && (
+                          <div style={{ fontSize: '11px', color: theme.textMuted }}>
+                            Garantía activa: quedan {warrantyDaysLeft} días antes de archivar
+                          </div>
+                        )}
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: hasPattern ? '1fr 1fr 1fr' : '1fr 1fr',
+                            gap: '6px',
+                            marginTop: '2px',
+                          }}
+                        >
+                          {hasPattern && (
+                            <button
+                              type="button"
+                              onClick={() => setPatternViewerRepair({ ...rep, patternSequence: seq })}
+                              style={{
+                                padding: '7px',
+                                borderRadius: '9px',
+                                border: `1px solid ${theme.accentGreenBright}`,
+                                backgroundColor: theme.accentGreenSoft,
+                                color: theme.accentGreenText,
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Ver patrón
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleCopyRepairInfo(rep)}
+                            style={{
+                              padding: '7px',
+                              borderRadius: '9px',
+                              border: `1px solid ${theme.accentGreenBright}`,
+                              backgroundColor: theme.accentGreenSoft,
+                              color: theme.accentGreenText,
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Copiar datos
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInvoiceRepair(rep)}
+                            style={{
+                              padding: '7px',
+                              borderRadius: '9px',
+                              border: `1px solid ${theme.borderStrong}`,
+                              backgroundColor: theme.cardSubtle,
+                              color: theme.textPrimary,
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Factura / PDF
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={mov.uid}
+                      style={{
+                        background: theme.card,
+                        border: `1px solid ${theme.border}`,
+                        borderRadius: '16px',
+                        padding: '13px 14px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '10px',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '14px', fontWeight: 700 }}>{mov.title}</div>
+                        <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '2px' }}>
+                          {mov.subtitle}
+                        </div>
+                        <div style={{ fontSize: '11px', color: theme.textMuted, marginTop: '2px' }}>
+                          {formatDateTimeLabel(mov.date)}
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: '14px',
+                          fontWeight: 800,
+                          color: mov.kind === 'venta_celular' ? theme.success : theme.warning,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {mov.kind === 'venta_celular' ? '+' : ''}
+                        {renderMoney(mov.amount)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= PESTAÑA 2: REALIZAR PEDIDO ================= */}
+        {activeTab === 'pedidos' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div>
+              <h2 style={{ fontSize: '19px', fontWeight: 800, margin: 0 }}>Realizar pedido</h2>
+              <p style={{ fontSize: '12px', color: theme.textSecondary, margin: '3px 0 0' }}>
+                Organiza compras locales para ahora y pedidos de AliExpress / China
+              </p>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => setOrdersSubTab('ahora')}
+                style={{
+                  padding: '11px 10px',
+                  borderRadius: '13px',
+                  border:
+                    ordersSubTab === 'ahora'
+                      ? `1.5px solid ${theme.accentGreenBright}`
+                      : `1px solid ${theme.border}`,
+                  backgroundColor: ordersSubTab === 'ahora' ? theme.accentGreenSoft : theme.cardSolid,
+                  color: ordersSubTab === 'ahora' ? theme.accentGreenText : theme.textSecondary,
+                  fontSize: '13px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                Pedidos para ahora ({data.orders.length})
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOrdersSubTab('china')}
+                style={{
+                  padding: '11px 10px',
+                  borderRadius: '13px',
+                  border:
+                    ordersSubTab === 'china'
+                      ? `1.5px solid ${theme.accentGreenBright}`
+                      : `1px solid ${theme.border}`,
+                  backgroundColor: ordersSubTab === 'china' ? theme.accentGreenSoft : theme.cardSolid,
+                  color: ordersSubTab === 'china' ? theme.accentGreenText : theme.textSecondary,
+                  fontSize: '13px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                AliExpress / China ({data.chinaOrders.length})
+              </button>
+            </div>
+
+            {ordersSubTab === 'ahora' && (
+              <>
+                {orderFormError && (
+                  <div
+                    style={{
+                      backgroundColor: theme.dangerBg,
+                      border: `1px solid ${theme.danger}`,
+                      color: theme.danger,
+                      borderRadius: '12px',
+                      padding: '10px 12px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {orderFormError}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleAddPurchaseOrder}
+                  style={{
+                    background: theme.card,
+                    border: `1px solid ${theme.border}`,
+                    borderRadius: '18px',
+                    padding: '14px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '9px',
+                  }}
+                >
+                  <HierarchicalCatalogPicker
+                    catalog={data.deviceCatalog}
+                    partPresets={data.partPresets}
+                    showPartSelector={true}
+                    onSelectResult={(composedText) => {
+                      setOrderItemName(composedText);
+                      if (orderFormError) setOrderFormError('');
+                    }}
+                    theme={theme}
+                  />
+
+                  <input
+                    type="text"
+                    placeholder="Repuesto o equipo a pedir * (puedes editar o escribir aquí)"
+                    value={orderItemName}
+                    onChange={(e) => {
+                      setOrderItemName(e.target.value);
+                      if (orderFormError) setOrderFormError('');
+                    }}
+                    style={{ ...baseInputStyle, fontWeight: 700 }}
+                  />
+
+                  {isOwner && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                      <div style={{ fontSize: '11px', color: theme.textSecondary, fontWeight: 600 }}>
+                        Proveedor predeterminado (toca uno o escríbelo):
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                        {(data.suppliers || []).map((sup) => {
+                          const selected = orderSupplier === sup;
+                          return (
+                            <button
+                              key={sup}
+                              type="button"
+                              onClick={() => setOrderSupplier(selected ? '' : sup)}
+                              style={{
+                                padding: '5px 9px',
+                                borderRadius: '999px',
+                                border: selected
+                                  ? `1.5px solid ${theme.accentGreenBright}`
+                                  : `1px solid ${theme.border}`,
+                                backgroundColor: selected ? theme.accentGreenSoft : theme.inputBg,
+                                color: selected ? theme.accentGreenText : theme.textSecondary,
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {sup}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: isOwner ? '1.3fr 0.7fr' : '1fr 1fr',
+                      gap: '8px',
+                    }}
+                  >
+                    {isOwner && (
+                      <input
+                        type="text"
+                        placeholder="Proveedor / Local"
+                        value={orderSupplier}
+                        onChange={(e) => setOrderSupplier(e.target.value)}
+                        style={baseInputStyle}
+                      />
+                    )}
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Cant."
+                      value={orderQuantity}
+                      onChange={(e) => setOrderQuantity(e.target.value)}
+                      style={baseInputStyle}
+                    />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="Costo total (opcional)"
+                      value={orderCost}
+                      onChange={(e) => setOrderCost(formatMoneyInput(e.target.value))}
+                      style={baseInputStyle}
+                    />
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="Para qué cliente / orden es (opcional)"
+                    value={orderClientRef}
+                    onChange={(e) => setOrderClientRef(e.target.value)}
+                    style={baseInputStyle}
+                  />
+
+                  <input
+                    type="text"
+                    placeholder="Notas del pedido (color, con marco, calidad JK/GX, etc.)"
+                    value={orderNotes}
+                    onChange={(e) => setOrderNotes(e.target.value)}
+                    style={baseInputStyle}
+                  />
+
+                  <button
+                    type="submit"
+                    style={{
+                      width: '100%',
+                      padding: '12px',
+                      borderRadius: '12px',
+                      border: 'none',
+                      backgroundColor: theme.accentGreen,
+                      color: '#FFFFFF',
+                      fontSize: '14px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    + Agregar a pedidos para ahora
+                  </button>
+                </form>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
+                    {[
+                      { id: 'todos', label: 'Todos' },
+                      { id: 'pendiente', label: 'Por pedir' },
+                      { id: 'encargado', label: 'Encargado' },
+                      { id: 'recibido', label: 'Recibido' },
+                    ].map((flt) => {
+                      const active = orderFilter === flt.id;
+                      return (
+                        <button
+                          key={flt.id}
+                          type="button"
+                          onClick={() => setOrderFilter(flt.id)}
+                          style={{
+                            padding: '8px 4px',
+                            borderRadius: '10px',
+                            border: active ? `1.5px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                            backgroundColor: active ? theme.accentGreenSoft : theme.cardSubtle,
+                            color: active ? theme.accentGreenText : theme.textSecondary,
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {flt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {data.orders.length >= 2 && (
+                    <div
+                      style={{
+                        backgroundColor: theme.cardSubtle,
+                        border: `1px solid ${groupSelectMode ? theme.accentGreenBright : theme.border}`,
+                        borderRadius: '12px',
+                        padding: '9px 11px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 700, color: theme.textSecondary }}>
+                          {groupSelectMode
+                            ? `Toca los pedidos a agrupar (${selectedOrderIdsForGroup.length} elegidos)`
+                            : '¿Vas a pedir varias cosas juntas?'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (groupSelectMode) {
+                              setGroupSelectMode(false);
+                              setSelectedOrderIdsForGroup([]);
+                            } else {
+                              setGroupSelectMode(true);
+                              setSelectedOrderIdsForGroup([]);
+                            }
+                          }}
+                          style={{
+                            padding: '6px 10px',
+                            borderRadius: '9px',
+                            border: `1px solid ${theme.accentGreenBright}`,
+                            backgroundColor: groupSelectMode ? theme.dangerBg : theme.accentGreenSoft,
+                            color: groupSelectMode ? theme.danger : theme.accentGreenText,
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {groupSelectMode ? 'Cancelar' : 'Agrupar pedidos'}
+                        </button>
+                      </div>
+
+                      {groupSelectMode && selectedOrderIdsForGroup.length >= 2 && (
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleBuildGroupedOrders(false)}
+                            style={{
+                              padding: '9px 8px',
+                              borderRadius: '10px',
+                              border: `1px solid ${theme.accentGreenBright}`,
+                              backgroundColor: theme.accentGreenSoft,
+                              color: theme.accentGreenText,
+                              fontSize: '11.5px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Ver y copiar lista ({selectedOrderIdsForGroup.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleBuildGroupedOrders(true)}
+                            style={{
+                              padding: '9px 8px',
+                              borderRadius: '10px',
+                              border: 'none',
+                              backgroundColor: theme.accentGreen,
+                              color: '#FFFFFF',
+                              fontSize: '11.5px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Unir en 1 solo pedido
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {filteredOrders.length === 0 ? (
+                  <div
+                    style={{
+                      background: theme.card,
+                      border: `1px solid ${theme.border}`,
+                      borderRadius: '16px',
+                      padding: '20px',
+                      textAlign: 'center',
+                      fontSize: '13px',
+                      color: theme.textMuted,
+                    }}
+                  >
+                    No hay pedidos en esta categoría.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
+                    {filteredOrders.map((ord) => {
+                      const cost = Number(ord.totalCost) || 0;
+                      const isChecked = selectedOrderIdsForGroup.includes(ord.id);
+
+                      return (
+                        <div
+                          key={ord.id}
+                          onClick={() => {
+                            if (groupSelectMode) {
+                              toggleOrderSelectionForGroup(ord.id);
+                            } else {
+                              setSelectedOrderDetail(ord);
+                            }
+                          }}
+                          style={{
+                            background: theme.card,
+                            border: isChecked
+                              ? `1.5px solid ${theme.accentGreenBright}`
+                              : `1px solid ${theme.border}`,
+                            borderRadius: '16px',
+                            padding: '13px 14px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '8px',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '9px', minWidth: 0 }}>
+                              {groupSelectMode && (
+                                <span
+                                  style={{
+                                    width: '20px',
+                                    height: '20px',
+                                    borderRadius: '6px',
+                                    border: `1.5px solid ${isChecked ? theme.accentGreenBright : theme.textMuted}`,
+                                    backgroundColor: isChecked ? theme.accentGreen : 'transparent',
+                                    color: '#FFFFFF',
+                                    fontSize: '12px',
+                                    fontWeight: 800,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    flexShrink: 0,
+                                    marginTop: '1px',
+                                  }}
+                                >
+                                  {isChecked ? '✓' : ''}
+                                </span>
+                              )}
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontSize: '14px', fontWeight: 800 }}>
+                                  {ord.quantity > 1 ? `(${ord.quantity}x) ` : ''}
+                                  {ord.itemName}
+                                </div>
+                                <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '2px' }}>
+                                  {isOwner && ord.supplier ? `Proveedor: ${ord.supplier}` : null}
+                                  {isOwner && ord.supplier && ord.clientRef ? ' • ' : null}
+                                  {ord.clientRef ? `Cliente: ${ord.clientRef}` : !isOwner || !ord.supplier ? 'Pedido de taller' : ''}
+                                </div>
+                              </div>
+                            </div>
+
+                            {isOwner && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOrderToDelete(ord);
+                                }}
+                                style={{
+                                  background: 'none',
+                                  border: 'none',
+                                  color: theme.danger,
+                                  cursor: 'pointer',
+                                  fontSize: '15px',
+                                  padding: '2px 4px',
+                                }}
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
+
+                          {ord.notes && (
+                            <div style={{ fontSize: '12px', color: theme.textMuted }}>{ord.notes}</div>
+                          )}
+
+                          {cost > 0 && (
+                            <div style={{ fontSize: '12px' }}>
+                              Costo total: <strong>{renderMoney(cost)}</strong>
+                            </div>
+                          )}
+
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '5px' }}
+                          >
+                            {ORDER_STATUSES.map((st) => {
+                              const isCurrent = ord.status === st.id;
+                              return (
+                                <button
+                                  key={st.id}
+                                  type="button"
+                                  onClick={() => handleCycleOrderStatus(ord.id, st.id)}
+                                  style={{
+                                    padding: '6px 4px',
+                                    borderRadius: '8px',
+                                    border: isCurrent ? `1.5px solid ${st.color}` : `1px solid ${theme.border}`,
+                                    backgroundColor: isCurrent ? st.bg : theme.inputBg,
+                                    color: isCurrent ? st.color : theme.textMuted,
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  {st.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+
+            {ordersSubTab === 'china' && (
+              <>
+                {chinaFormError && (
+                  <div
+                    style={{
+                      backgroundColor: theme.dangerBg,
+                      border: `1px solid ${theme.danger}`,
+                      color: theme.danger,
+                      borderRadius: '12px',
+                      padding: '10px 12px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {chinaFormError}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleAddChinaOrder}
+                  style={{
+                    background: theme.card,
+                    border: `1px solid ${theme.border}`,
+                    borderRadius: '18px',
+                    padding: '14px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '9px',
+                  }}
+                >
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: theme.accentGreenText }}>
+                    Compras internacionales (AliExpress / China)
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="¿Qué vas a comprar en AliExpress? * (Ej: Estación calor / Flex / Herramienta)"
+                    value={chinaItemName}
+                    onChange={(e) => {
+                      setChinaItemName(e.target.value);
+                      if (chinaFormError) setChinaFormError('');
+                    }}
+                    style={{ ...baseInputStyle, fontWeight: 700 }}
+                  />
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '0.7fr 1.3fr', gap: '8px' }}>
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Cant."
+                      value={chinaQuantity}
+                      onChange={(e) => setChinaQuantity(e.target.value)}
+                      style={baseInputStyle}
+                    />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="Valor estimado (opcional)"
+                      value={chinaEstPrice}
+                      onChange={(e) => setChinaEstPrice(formatMoneyInput(e.target.value))}
+                      style={baseInputStyle}
+                    />
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="Tienda / Enlace / Referencia (opcional)"
+                    value={chinaLinkOrStore}
+                    onChange={(e) => setChinaLinkOrStore(e.target.value)}
+                    style={baseInputStyle}
+                  />
+
+                  <input
+                    type="text"
+                    placeholder="Notas o guía de rastreo (opcional)"
+                    value={chinaNotes}
+                    onChange={(e) => setChinaNotes(e.target.value)}
+                    style={baseInputStyle}
+                  />
+
+                  <button
+                    type="submit"
+                    style={{
+                      width: '100%',
+                      padding: '12px',
+                      borderRadius: '12px',
+                      border: 'none',
+                      backgroundColor: theme.accentGreen,
+                      color: '#FFFFFF',
+                      fontSize: '14px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    + Agregar a pedido AliExpress / China
+                  </button>
+                </form>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
+                  {[
+                    { id: 'todos', label: 'Todos' },
+                    { id: 'por_pedir', label: 'Por pedir' },
+                    { id: 'en_camino', label: 'En camino' },
+                    { id: 'recibido', label: 'Recibido' },
+                  ].map((flt) => {
+                    const active = chinaFilter === flt.id;
+                    return (
+                      <button
+                        key={flt.id}
+                        type="button"
+                        onClick={() => setChinaFilter(flt.id)}
+                        style={{
+                          padding: '8px 4px',
+                          borderRadius: '10px',
+                          border: active ? `1.5px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                          backgroundColor: active ? theme.accentGreenSoft : theme.cardSubtle,
+                          color: active ? theme.accentGreenText : theme.textSecondary,
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {flt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {filteredChinaOrders.length === 0 ? (
+                  <div
+                    style={{
+                      background: theme.card,
+                      border: `1px solid ${theme.border}`,
+                      borderRadius: '16px',
+                      padding: '20px',
+                      textAlign: 'center',
+                      fontSize: '13px',
+                      color: theme.textMuted,
+                    }}
+                  >
+                    No hay pedidos en AliExpress / China. También puedes pasar artículos desde tu Lista de Deseos.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
+                    {filteredChinaOrders.map((cn) => (
+                      <div
+                        key={cn.id}
+                        style={{
+                          background: theme.card,
+                          border: `1px solid ${theme.border}`,
+                          borderRadius: '16px',
+                          padding: '13px 14px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                          <div>
+                            <div style={{ fontSize: '14px', fontWeight: 800 }}>
+                              {cn.quantity > 1 ? `(${cn.quantity}x) ` : ''}
+                              {cn.itemName}
+                            </div>
+                            {cn.storeOrLink && (
+                              <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '2px' }}>
+                                Tienda / Ref: {cn.storeOrLink}
+                              </div>
+                            )}
+                          </div>
+                          {isOwner && (
+                            <button
+                              type="button"
+                              onClick={() => setChinaToDelete(cn)}
+                              style={{
+                                background: 'none',
+                                border: 'none',
+                                color: theme.danger,
+                                cursor: 'pointer',
+                                fontSize: '15px',
+                              }}
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
+
+                        {cn.notes && <div style={{ fontSize: '12px', color: theme.textMuted }}>{cn.notes}</div>}
+
+                        {Number(cn.estPrice) > 0 && (
+                          <div style={{ fontSize: '12px' }}>
+                            Valor estimado: <strong style={{ color: theme.accentGreenText }}>{renderMoney(cn.estPrice)}</strong>
+                          </div>
+                        )}
+
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '5px' }}>
+                          {CHINA_ORDER_STATUSES.map((st) => {
+                            const isCurrent = cn.status === st.id;
+                            return (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onClick={() => handleCycleChinaStatus(cn.id, st.id)}
+                                style={{
+                                  padding: '6px 4px',
+                                  borderRadius: '8px',
+                                  border: isCurrent ? `1.5px solid ${st.color}` : `1px solid ${theme.border}`,
+                                  backgroundColor: isCurrent ? st.bg : theme.inputBg,
+                                  color: isCurrent ? st.color : theme.textMuted,
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {st.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* ================= PESTAÑA: LISTA DE DESEOS ================= */}
+        {activeTab === 'deseos' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h2 style={{ fontSize: '19px', fontWeight: 800, margin: 0 }}>Lista de deseos</h2>
+                <p style={{ fontSize: '12px', color: theme.textSecondary, margin: '3px 0 0' }}>
+                  Cosas que quieres comprar a futuro o pasar a AliExpress / China
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('reparaciones')}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: '10px',
+                  border: `1px solid ${theme.borderStrong}`,
+                  backgroundColor: theme.cardSolid,
+                  color: theme.textPrimary,
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                ← Inicio
+              </button>
+            </div>
+
+            {wishFormError && (
+              <div
+                style={{
+                  backgroundColor: theme.dangerBg,
+                  border: `1px solid ${theme.danger}`,
+                  color: theme.danger,
+                  borderRadius: '12px',
+                  padding: '10px 12px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                }}
+              >
+                {wishFormError}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleAddWish}
+              style={{
+                background: theme.card,
+                border: `1px solid ${theme.border}`,
+                borderRadius: '18px',
+                padding: '14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '9px',
+              }}
+            >
+              <input
+                type="text"
+                placeholder="¿Qué quieres comprar más adelante? * (Ej: Microscopio / Programadora)"
+                value={wishNameInput}
+                onChange={(e) => {
+                  setWishNameInput(e.target.value);
+                  if (wishFormError) setWishFormError('');
+                }}
+                style={{ ...baseInputStyle, fontWeight: 700 }}
+              />
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.3fr', gap: '8px' }}>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Precio aprox. (opcional)"
+                  value={wishPriceInput}
+                  onChange={(e) => setWishPriceInput(formatMoneyInput(e.target.value))}
+                  style={baseInputStyle}
+                />
+                <input
+                  type="text"
+                  placeholder="Nota / Detalle (opcional)"
+                  value={wishNotesInput}
+                  onChange={(e) => setWishNotesInput(e.target.value)}
+                  style={baseInputStyle}
+                />
+              </div>
+
+              <button
+                type="submit"
+                style={{
+                  width: '100%',
+                  padding: '12px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  backgroundColor: theme.accentGreen,
+                  color: '#FFFFFF',
+                  fontSize: '14px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                + Agregar a Lista de Deseos
+              </button>
+            </form>
+
+            {data.wishes.length === 0 ? (
+              <div
+                style={{
+                  background: theme.card,
+                  border: `1px solid ${theme.border}`,
+                  borderRadius: '16px',
+                  padding: '20px',
+                  textAlign: 'center',
+                  fontSize: '13px',
+                  color: theme.textMuted,
+                }}
+              >
+                Tu lista de deseos está vacía. Agrega herramientas, equipos o artículos que quieras pedir pronto.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
+                {data.wishes.map((w, idx) => (
+                  <div
+                    key={w.id}
+                    style={{
+                      background: theme.card,
+                      border: `1px solid ${theme.border}`,
+                      borderRadius: '16px',
+                      padding: '13px 14px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span
+                            style={{
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              padding: '2px 7px',
+                              borderRadius: '999px',
+                              backgroundColor: theme.accentGreenSoft,
+                              color: theme.accentGreenText,
+                            }}
+                          >
+                            #{idx + 1}
+                          </span>
+                          <span style={{ fontSize: '15px', fontWeight: 800 }}>{w.name}</span>
+                        </div>
+                        {w.notes && (
+                          <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '3px' }}>
+                            {w.notes}
+                          </div>
+                        )}
+                      </div>
+                      {isOwner && (
+                        <button
+                          type="button"
+                          onClick={() => setWishToDelete(w)}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: theme.danger,
+                            cursor: 'pointer',
+                            fontSize: '15px',
+                          }}
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '13px', fontWeight: 700, color: theme.accentGreenText }}>
+                        {Number(w.estPrice) > 0 ? renderMoney(w.estPrice) : 'Sin precio definido'}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => handleMoveWishToChinaOrder(w)}
+                        style={{
+                          padding: '7px 11px',
+                          borderRadius: '10px',
+                          border: `1px solid ${theme.accentGreenBright}`,
+                          backgroundColor: theme.accentGreenSoft,
+                          color: theme.accentGreenText,
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Pasar a pedido AliExpress →
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= PESTAÑA 3: CELULARES EN VENTA ================= */}
+        {activeTab === 'celulares' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h2 style={{ fontSize: '19px', fontWeight: 800, margin: 0 }}>Celulares</h2>
+                <p style={{ fontSize: '12px', color: theme.textSecondary, margin: '3px 0 0' }}>
+                  Selecciona marca y línea predeterminada o escríbelo
+                </p>
+              </div>
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  padding: '4px 10px',
+                  borderRadius: '999px',
+                  backgroundColor: theme.accentGreenSoft,
+                  color: theme.accentGreenText,
+                }}
+              >
+                {summaryMetrics.availablePhonesCount} disponibles
+              </span>
+            </div>
+
+            {phoneFormError && (
+              <div
+                style={{
+                  backgroundColor: theme.dangerBg,
+                  border: `1px solid ${theme.danger}`,
+                  color: theme.danger,
+                  borderRadius: '12px',
+                  padding: '10px 12px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                }}
+              >
+                {phoneFormError}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleAddPhoneToStock}
+              style={{
+                background: theme.card,
+                border: `1px solid ${theme.border}`,
+                borderRadius: '18px',
+                padding: '14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '9px',
+              }}
+            >
+              <HierarchicalCatalogPicker
+                catalog={data.deviceCatalog}
+                partPresets={[]}
+                showPartSelector={false}
+                storageTags={true}
+                onSelectResult={(modelWithSpecs) => {
+                  setPhoneModelInput(modelWithSpecs);
+                  if (phoneFormError) setPhoneFormError('');
+                }}
+                theme={theme}
+              />
+
+              <input
+                type="text"
+                placeholder="Modelo del celular * (Ej: iPhone 13 128GB Azul)"
+                value={phoneModelInput}
+                onChange={(e) => {
+                  setPhoneModelInput(e.target.value);
+                  if (phoneFormError) setPhoneFormError('');
+                }}
+                style={{ ...baseInputStyle, fontWeight: 700 }}
+              />
+
+              <input
+                type="text"
+                placeholder="Estado / Detalles (Ej: Batería 90%, libre, con caja)"
+                value={phoneSpecsInput}
+                onChange={(e) => setPhoneSpecsInput(e.target.value)}
+                style={baseInputStyle}
+              />
+
+              <div style={{ display: 'grid', gridTemplateColumns: isOwner ? '1fr 1fr' : '1fr', gap: '8px' }}>
+                {isOwner && (
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="Costo compra (opcional)"
+                    value={phoneCostInput}
+                    onChange={(e) => setPhoneCostInput(formatMoneyInput(e.target.value))}
+                    style={baseInputStyle}
+                  />
+                )}
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Precio de venta * (Ej: 1.650.000)"
+                  value={phoneSalePriceInput}
+                  onChange={(e) => {
+                    setPhoneSalePriceInput(formatMoneyInput(e.target.value));
+                    if (phoneFormError) setPhoneFormError('');
+                  }}
+                  style={{ ...baseInputStyle, fontWeight: 700 }}
+                />
+              </div>
+
+              <input
+                type="text"
+                placeholder="Notas adicionales (IMEI, accesorios, etc.)"
+                value={phoneNotesInput}
+                onChange={(e) => setPhoneNotesInput(e.target.value)}
+                style={baseInputStyle}
+              />
+
+              <button
+                type="submit"
+                style={{
+                  width: '100%',
+                  padding: '12px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  backgroundColor: theme.accentGreen,
+                  color: '#FFFFFF',
+                  fontSize: '14px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                + Agregar celular para vender
+              </button>
+            </form>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+              {[
+                { id: 'disponible', label: 'Disponibles' },
+                { id: 'vendido', label: 'Vendidos' },
+                { id: 'todos', label: 'Todos' },
+              ].map((flt) => {
+                const active = phoneFilter === flt.id;
+                return (
+                  <button
+                    key={flt.id}
+                    type="button"
+                    onClick={() => setPhoneFilter(flt.id)}
+                    style={{
+                      padding: '8px 4px',
+                      borderRadius: '10px',
+                      border: active ? `1.5px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                      backgroundColor: active ? theme.accentGreenSoft : theme.cardSubtle,
+                      color: active ? theme.accentGreenText : theme.textSecondary,
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {flt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {filteredPhones.length === 0 ? (
+              <div
+                style={{
+                  background: theme.card,
+                  border: `1px solid ${theme.border}`,
+                  borderRadius: '16px',
+                  padding: '20px',
+                  textAlign: 'center',
+                  fontSize: '13px',
+                  color: theme.textMuted,
+                }}
+              >
+                No hay celulares en esta lista.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
+                {filteredPhones.map((ph) => {
+                  const isSold = ph.status === 'vendido';
+                  return (
+                    <div
+                      key={ph.id}
+                      style={{
+                        background: theme.card,
+                        border: `1px solid ${isSold ? theme.border : theme.borderStrong}`,
+                        borderRadius: '16px',
+                        padding: '13px 14px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                        <div>
+                          <div style={{ fontSize: '15px', fontWeight: 800 }}>{ph.model}</div>
+                          {ph.specs && (
+                            <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '2px' }}>
+                              {ph.specs}
+                            </div>
+                          )}
+                        </div>
+
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            padding: '3px 9px',
+                            borderRadius: '999px',
+                            backgroundColor: isSold ? theme.cardSubtle : theme.accentGreenSoft,
+                            color: isSold ? theme.textMuted : theme.accentGreenText,
+                          }}
+                        >
+                          {isSold ? 'Vendido' : 'Disponible'}
+                        </span>
+                      </div>
+
+                      {ph.notes && (
+                        <div style={{ fontSize: '12px', color: theme.textMuted }}>{ph.notes}</div>
+                      )}
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div>
+                          <span style={{ fontSize: '11px', color: theme.textMuted }}>Precio: </span>
+                          <strong style={{ fontSize: '15px', color: theme.accentGreenText }}>
+                            {renderMoney(ph.salePrice)}
+                          </strong>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          {!isSold && (
+                            <button
+                              type="button"
+                              onClick={() => openSellPhoneModal(ph)}
+                              style={{
+                                padding: '7px 12px',
+                                borderRadius: '10px',
+                                border: 'none',
+                                backgroundColor: theme.accentGreen,
+                                color: '#FFFFFF',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Registrar venta
+                            </button>
+                          )}
+                          {isOwner && (
+                            <button
+                              type="button"
+                              onClick={() => setPhoneToDelete(ph)}
+                              style={{
+                                padding: '7px 9px',
+                                borderRadius: '10px',
+                                border: 'none',
+                                backgroundColor: theme.dangerBg,
+                                color: theme.danger,
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {isSold && (
+                        <div style={{ fontSize: '11px', color: theme.textSecondary }}>
+                          Vendido {ph.buyerName ? `a ${ph.buyerName} ` : ''}el {formatDateTimeLabel(ph.soldAt)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= PESTAÑA 4: ESTADÍSTICAS (SOLO DUEÑO) ================= */}
+        {activeTab === 'estadisticas' && isOwner && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <div>
+                <h2 style={{ fontSize: '19px', fontWeight: 800, margin: 0 }}>Estadísticas</h2>
+                <div style={{ fontSize: '12px', color: theme.accentGreenText, fontWeight: 600 }}>
+                  Resumen de Duban Taller
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '4px' }}>
+                {[
+                  { id: 'hoy', label: 'Hoy' },
+                  { id: 'semana', label: '7d' },
+                  { id: 'mes', label: 'Mes' },
+                  { id: 'todo', label: 'Todo' },
+                ].map((p) => {
+                  const active = statsPeriod === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setStatsPeriod(p.id)}
+                      style={{
+                        padding: '6px 8px',
+                        borderRadius: '9px',
+                        border: active ? `1.5px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                        backgroundColor: active ? theme.accentGreenSoft : theme.cardSubtle,
+                        color: active ? theme.accentGreenText : theme.textSecondary,
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <section
+              style={{
+                background: theme.card,
+                border: `1px solid ${theme.border}`,
+                borderRadius: '18px',
+                padding: '16px',
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: '10px',
+              }}
+            >
+              <div
+                style={{
+                  backgroundColor: theme.cardSubtle,
+                  border: `1px solid ${theme.border}`,
+                  borderRadius: '14px',
+                  padding: '12px',
+                }}
+              >
+                <div style={{ fontSize: '11px', color: theme.textSecondary, marginBottom: '4px' }}>
+                  Ingresos totales
+                </div>
+                <div style={{ fontSize: '17px', fontWeight: 800, color: theme.success }}>
+                  {renderMoney(periodStats.incomeInPeriod)}
+                </div>
+              </div>
+
+              <div
+                style={{
+                  backgroundColor: theme.cardSubtle,
+                  border: `1px solid ${theme.border}`,
+                  borderRadius: '14px',
+                  padding: '12px',
+                }}
+              >
+                <div style={{ fontSize: '11px', color: theme.textSecondary, marginBottom: '4px' }}>
+                  Saldo pendiente
+                </div>
+                <div style={{ fontSize: '17px', fontWeight: 800, color: theme.warning }}>
+                  {renderMoney(periodStats.pendingInPeriod)}
+                </div>
+              </div>
+
+              <div
+                style={{
+                  backgroundColor: theme.cardSubtle,
+                  border: `1px solid ${theme.border}`,
+                  borderRadius: '14px',
+                  padding: '12px',
+                }}
+              >
+                <div style={{ fontSize: '11px', color: theme.textSecondary, marginBottom: '4px' }}>
+                  Ventas de celulares
+                </div>
+                <div style={{ fontSize: '17px', fontWeight: 800, color: theme.accentGreenText }}>
+                  {renderMoney(periodStats.phoneSalesIncomeInPeriod)}
+                </div>
+              </div>
+
+              <div
+                style={{
+                  backgroundColor: theme.cardSubtle,
+                  border: `1px solid ${theme.border}`,
+                  borderRadius: '14px',
+                  padding: '12px',
+                }}
+              >
+                <div style={{ fontSize: '11px', color: theme.textSecondary, marginBottom: '4px' }}>
+                  Arreglos recibidos
+                </div>
+                <div style={{ fontSize: '17px', fontWeight: 800, color: theme.textPrimary }}>
+                  {periodStats.repairsCountInPeriod} ({periodStats.deliveredInPeriod} listos)
+                </div>
+              </div>
+            </section>
+
+            <section
+              style={{
+                background: theme.card,
+                border: `1px solid ${theme.border}`,
+                borderRadius: '18px',
+                padding: '16px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+              }}
+            >
+              <div style={{ fontSize: '14px', fontWeight: 700 }}>Arreglos más frecuentes</div>
+              {periodStats.topWorks.length === 0 ? (
+                <div style={{ fontSize: '12px', color: theme.textMuted }}>
+                  Sin arreglos registrados en este período.
+                </div>
+              ) : (
+                periodStats.topWorks.map(([workName, count]) => (
+                  <div
+                    key={workName}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      backgroundColor: theme.cardSubtle,
+                      border: `1px solid ${theme.border}`,
+                      borderRadius: '11px',
+                      padding: '9px 12px',
+                      fontSize: '13px',
+                    }}
+                  >
+                    <span style={{ fontWeight: 600 }}>{workName}</span>
+                    <span style={{ fontWeight: 800, color: theme.accentGreenText }}>
+                      {count} {count === 1 ? 'equipo' : 'equipos'}
+                    </span>
+                  </div>
+                ))
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* ================= PESTAÑA 5: CONFIGURACIÓN ================= */}
+        {activeTab === 'config' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 style={{ fontSize: '19px', fontWeight: 800, margin: 0 }}>
+                {isOwner ? 'Configuración' : 'Apariencia y sesión'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setActiveTab('reparaciones')}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: '10px',
+                  border: `1px solid ${theme.borderStrong}`,
+                  backgroundColor: theme.cardSolid,
+                  color: theme.textPrimary,
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                ← Inicio
+              </button>
+            </div>
+
+            {/* 1. Sesión y perfil (abierto por defecto) */}
+            <CollapsibleSection
+              title={isOwner ? 'Cuenta y perfil' : 'Trabajador / Sesión'}
+              subtitle={sessionUser?.email || actorLabel}
+              isOpen={openCfgSections.cuenta}
+              onToggle={() => toggleCfgSection('cuenta')}
+              theme={theme}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                <div>
+                  <div style={{ fontSize: '14px', fontWeight: 800, color: theme.accentGreenText }}>
+                    {actorLabel}
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: theme.textSecondary }}>
+                    {sessionUser?.email}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  style={{
+                    padding: '9px 13px',
+                    borderRadius: '10px',
+                    border: `1px solid ${theme.danger}`,
+                    backgroundColor: theme.dangerBg,
+                    color: theme.danger,
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Cerrar sesión
+                </button>
+              </div>
+            </CollapsibleSection>
+
+            {/* 2. Apariencia (abierto por defecto) */}
+            <CollapsibleSection
+              title="Apariencia"
+              subtitle="Negro, Claro o Sistema"
+              isOpen={openCfgSections.apariencia}
+              onToggle={() => toggleCfgSection('apariencia')}
+              theme={theme}
+            >
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                {[
+                  { id: 'dark', label: 'Negro' },
+                  { id: 'light', label: 'Claro' },
+                  { id: 'system', label: 'Sistema' },
+                ].map((opt) => {
+                  const selected = data.theme === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setData((prev) => ({ ...prev, theme: opt.id }))}
+                      style={{
+                        padding: '10px 8px',
+                        borderRadius: '12px',
+                        border: selected ? `1.5px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                        backgroundColor: selected ? theme.accentGreenSoft : theme.cardSubtle,
+                        color: selected ? theme.accentGreenText : theme.textPrimary,
+                        fontWeight: 700,
+                        fontSize: '13px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </CollapsibleSection>
+
+            {isOwner && (
+              <>
+                {/* Minimizado al inicio: Indicadores del cuadro principal */}
+                <CollapsibleSection
+                  title="Indicadores del cuadro principal"
+                  subtitle="Toca para abrir o minimizar"
+                  isOpen={openCfgSections.hero}
+                  onToggle={() => toggleCfgSection('hero')}
+                  theme={theme}
+                >
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <div>
+                      <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
+                        Cuadro izquierdo
+                      </label>
+                      <select
+                        value={(data.heroSlots && data.heroSlots[0]) || 'pendingBalance'}
+                        onChange={(e) =>
+                          setData((prev) => ({
+                            ...prev,
+                            heroSlots: [e.target.value, (prev.heroSlots && prev.heroSlots[1]) || 'deliveredCount'],
+                          }))
+                        }
+                        style={baseInputStyle}
+                      >
+                        {HERO_KPI_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
+                        Cuadro derecho
+                      </label>
+                      <select
+                        value={(data.heroSlots && data.heroSlots[1]) || 'deliveredCount'}
+                        onChange={(e) =>
+                          setData((prev) => ({
+                            ...prev,
+                            heroSlots: [(prev.heroSlots && prev.heroSlots[0]) || 'pendingBalance', e.target.value],
+                          }))
+                        }
+                        style={baseInputStyle}
+                      >
+                        {HERO_KPI_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </CollapsibleSection>
+
+                {/* Minimizado al inicio: Condición de bandeja y accesorios */}
+                <CollapsibleSection
+                  title="Condición de bandeja y accesorios"
+                  subtitle={`${(data.trayOptions || []).length} opciones • Toca para abrir`}
+                  isOpen={openCfgSections.bandejas}
+                  onToggle={() => toggleCfgSection('bandejas')}
+                  theme={theme}
+                >
+                  <form onSubmit={handleAddTrayOption} style={{ display: 'flex', gap: '7px' }}>
+                    <input
+                      type="text"
+                      placeholder="Ej: Con cargador / Sin bandeja / Con chip..."
+                      value={cfgNewTrayLabel}
+                      onChange={(e) => setCfgNewTrayLabel(e.target.value)}
+                      style={{ ...baseInputStyle, flex: 1 }}
+                    />
+                    <button
+                      type="submit"
+                      style={{
+                        padding: '10px 13px',
+                        borderRadius: '10px',
+                        border: 'none',
+                        backgroundColor: theme.accentGreen,
+                        color: '#FFFFFF',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      + Agregar
+                    </button>
+                  </form>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    {(data.trayOptions || []).map((tr) => (
+                      <span
+                        key={tr.id}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '5px 9px',
+                          borderRadius: '999px',
+                          backgroundColor: theme.accentGreenSoft,
+                          color: theme.accentGreenText,
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        <span>{tr.label}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveTrayOption(tr.id)}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: theme.accentGreenText,
+                            cursor: 'pointer',
+                            fontSize: '11px',
+                            padding: 0,
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </CollapsibleSection>
+
+                {/* Minimizado al inicio: Proveedores */}
+                <CollapsibleSection
+                  title="Proveedores predeterminados"
+                  subtitle={`${data.suppliers.length} proveedores • Toca para abrir`}
+                  isOpen={openCfgSections.proveedores}
+                  onToggle={() => toggleCfgSection('proveedores')}
+                  theme={theme}
+                >
+                  <form onSubmit={handleAddSupplierPreset} style={{ display: 'flex', gap: '7px' }}>
+                    <input
+                      type="text"
+                      placeholder="Ej: Local 57 / Bodega Norte..."
+                      value={cfgNewSupplierName}
+                      onChange={(e) => setCfgNewSupplierName(e.target.value)}
+                      style={{ ...baseInputStyle, flex: 1 }}
+                    />
+                    <button
+                      type="submit"
+                      style={{
+                        padding: '10px 13px',
+                        borderRadius: '10px',
+                        border: 'none',
+                        backgroundColor: theme.accentGreen,
+                        color: '#FFFFFF',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      + Agregar
+                    </button>
+                  </form>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    {data.suppliers.map((sup) => (
+                      <span
+                        key={sup}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '5px 9px',
+                          borderRadius: '999px',
+                          backgroundColor: theme.accentGreenSoft,
+                          color: theme.accentGreenText,
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        <span>{sup}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveSupplierPreset(sup)}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            color: theme.accentGreenText,
+                            cursor: 'pointer',
+                            fontSize: '11px',
+                            padding: 0,
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </CollapsibleSection>
+
+                {/* Minimizado al inicio: Catálogo y repuestos */}
+                <CollapsibleSection
+                  title="Catálogo y repuestos"
+                  subtitle="Marcas, líneas, modelos y repuestos • Toca para abrir"
+                  isOpen={openCfgSections.catalogo}
+                  onToggle={() => toggleCfgSection('catalogo')}
+                  theme={theme}
+                >
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <div>
+                      <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
+                        Marca
+                      </label>
+                      <select
+                        value={activeCfgBrand?.id || ''}
+                        onChange={(e) => {
+                          const nextB = data.deviceCatalog.find((b) => b.id === e.target.value);
+                          setCfgBrandId(e.target.value);
+                          setCfgSeriesId(nextB?.series?.[0]?.id || '');
+                        }}
+                        style={baseInputStyle}
+                      >
+                        {data.deviceCatalog.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
+                        Línea / Número
+                      </label>
+                      <select
+                        value={activeCfgSeries?.id || ''}
+                        onChange={(e) => setCfgSeriesId(e.target.value)}
+                        style={baseInputStyle}
+                      >
+                        {(activeCfgBrand?.series || []).map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleAddModelToCatalog} style={{ display: 'flex', gap: '7px' }}>
+                    <input
+                      type="text"
+                      placeholder={`Nuevo modelo en ${activeCfgSeries?.name || 'esta línea'}...`}
+                      value={cfgNewModelName}
+                      onChange={(e) => setCfgNewModelName(e.target.value)}
+                      style={{ ...baseInputStyle, flex: 1 }}
+                    />
+                    <button
+                      type="submit"
+                      style={{
+                        padding: '10px 13px',
+                        borderRadius: '10px',
+                        border: 'none',
+                        backgroundColor: theme.accentGreen,
+                        color: '#FFFFFF',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      + Modelo
+                    </button>
+                  </form>
+
+                  {activeCfgSeries && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '5px',
+                        maxHeight: '110px',
+                        overflowY: 'auto',
+                        backgroundColor: theme.cardSubtle,
+                        padding: '8px',
+                        borderRadius: '11px',
+                        border: `1px solid ${theme.border}`,
+                      }}
+                    >
+                      {activeCfgSeries.models.map((m) => (
+                        <span
+                          key={m}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '4px 8px',
+                            borderRadius: '999px',
+                            backgroundColor: theme.inputBg,
+                            border: `1px solid ${theme.border}`,
+                            fontSize: '11px',
+                            fontWeight: 600,
+                          }}
+                        >
+                          <span>{m}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveModelFromCatalog(m)}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              color: theme.danger,
+                              cursor: 'pointer',
+                              fontSize: '11px',
+                              padding: 0,
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={handleAddCustomBrandOrSeries}
+                    style={{
+                      borderTop: `1px solid ${theme.border}`,
+                      paddingTop: '10px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '7px',
+                    }}
+                  >
+                    <div style={{ fontSize: '11.5px', fontWeight: 700, color: theme.textSecondary }}>
+                      Crear nueva marca o línea:
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '7px' }}>
+                      <input
+                        type="text"
+                        placeholder="Marca (Ej: iPhone / Huawei)"
+                        value={cfgNewBrandName}
+                        onChange={(e) => setCfgNewBrandName(e.target.value)}
+                        style={baseInputStyle}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Línea (Ej: Línea 19 / Mate)"
+                        value={cfgNewSeriesName}
+                        onChange={(e) => setCfgNewSeriesName(e.target.value)}
+                        style={baseInputStyle}
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      style={{
+                        width: '100%',
+                        padding: '9px',
+                        borderRadius: '10px',
+                        border: `1px solid ${theme.accentGreenBright}`,
+                        backgroundColor: theme.accentGreenSoft,
+                        color: theme.accentGreenText,
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      + Agregar marca / línea
+                    </button>
+                  </form>
+
+                  <div
+                    style={{
+                      borderTop: `1px solid ${theme.border}`,
+                      paddingTop: '10px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '7px',
+                    }}
+                  >
+                    <div style={{ fontSize: '11.5px', fontWeight: 700, color: theme.textSecondary }}>
+                      Repuestos rápidos en Pedidos ({data.partPresets.length}):
+                    </div>
+                    <form onSubmit={handleAddPartPreset} style={{ display: 'flex', gap: '7px' }}>
+                      <input
+                        type="text"
+                        placeholder="Ej: Cámara trasera / Flex huella..."
+                        value={cfgNewPartName}
+                        onChange={(e) => setCfgNewPartName(e.target.value)}
+                        style={{ ...baseInputStyle, flex: 1 }}
+                      />
+                      <button
+                        type="submit"
+                        style={{
+                          padding: '9px 12px',
+                          borderRadius: '10px',
+                          border: 'none',
+                          backgroundColor: theme.accentGreen,
+                          color: '#FFFFFF',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        + Repuesto
+                      </button>
+                    </form>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                      {data.partPresets.map((pt) => (
+                        <span
+                          key={pt}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '4px 8px',
+                            borderRadius: '999px',
+                            backgroundColor: theme.accentGreenSoft,
+                            color: theme.accentGreenText,
+                            fontSize: '11px',
+                            fontWeight: 700,
+                          }}
+                        >
+                          <span>{pt}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePartPreset(pt)}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              color: theme.accentGreenText,
+                              cursor: 'pointer',
+                              fontSize: '11px',
+                              padding: 0,
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </CollapsibleSection>
+
+                {/* Minimizado al inicio: Datos del taller */}
+                <CollapsibleSection
+                  title="Datos del taller (factura)"
+                  subtitle="Nombre, teléfono y dirección • Toca para abrir"
+                  isOpen={openCfgSections.taller}
+                  onToggle={() => toggleCfgSection('taller')}
+                  theme={theme}
+                >
+                  <div>
+                    <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
+                      Nombre del negocio
+                    </label>
+                    <input
+                      type="text"
+                      value={data.shopName}
+                      onChange={(e) => setData((prev) => ({ ...prev, shopName: e.target.value }))}
+                      style={baseInputStyle}
+                    />
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
+                      Encabezado de dueños
+                    </label>
+                    <input
+                      type="text"
+                      value={data.ownerName}
+                      onChange={(e) => setData((prev) => ({ ...prev, ownerName: e.target.value }))}
+                      style={baseInputStyle}
+                    />
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <div>
+                      <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
+                        Teléfono del taller
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ej: 300 123 4567"
+                        value={data.shopPhone}
+                        onChange={(e) => setData((prev) => ({ ...prev, shopPhone: e.target.value }))}
+                        style={baseInputStyle}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
+                        Dirección del taller
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ej: Cra 45 #..."
+                        value={data.shopAddress}
+                        onChange={(e) => setData((prev) => ({ ...prev, shopAddress: e.target.value }))}
+                        style={baseInputStyle}
+                      />
+                    </div>
+                  </div>
+                </CollapsibleSection>
+
+                {/* Minimizado al inicio: Copia de seguridad */}
+                <CollapsibleSection
+                  title="Copia de seguridad"
+                  subtitle={
+                    data.lastBackupAt
+                      ? `Último: ${formatDateTimeLabel(data.lastBackupAt)}`
+                      : 'Exportar o importar JSON • Toca para abrir'
+                  }
+                  isOpen={openCfgSections.respaldo}
+                  onToggle={() => toggleCfgSection('respaldo')}
+                  theme={theme}
+                >
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <button
+                      type="button"
+                      onClick={handleExportBackup}
+                      style={{
+                        padding: '10px',
+                        borderRadius: '10px',
+                        border: `1.5px solid ${theme.accentGreenBright}`,
+                        backgroundColor: theme.accentGreenSoft,
+                        color: theme.accentGreenText,
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Exportar respaldo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => importInputRef.current?.click()}
+                      style={{
+                        padding: '10px',
+                        borderRadius: '10px',
+                        border: `1.5px solid ${theme.accentGreenBright}`,
+                        backgroundColor: theme.accentGreenSoft,
+                        color: theme.accentGreenText,
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Importar respaldo
+                    </button>
+                    <input
+                      ref={importInputRef}
+                      type="file"
+                      accept="application/json"
+                      onChange={handleImportBackup}
+                      style={{ display: 'none' }}
+                    />
+                  </div>
+                </CollapsibleSection>
+
+                <div style={{ textAlign: 'center', marginTop: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setResetStep(1)}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: theme.textMuted,
+                      fontSize: '11px',
+                      textDecoration: 'underline',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Borrar todos los datos y reiniciar aplicación
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* ================= MODAL DETALLE COMPLETO AL TOCAR UN PEDIDO ================= */}
+      {selectedOrderDetail && (
+        <div
+          className="ios-backdrop-enter"
+          onClick={() => setSelectedOrderDetail(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 72,
+            backgroundColor: 'rgba(0, 0, 0, 0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '18px',
+          }}
+        >
+          <div
+            className="ios-screen-enter"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '380px',
+              backgroundColor: theme.cardSolid,
+              border: `1.5px solid ${theme.borderStrong}`,
+              borderRadius: '22px',
+              padding: '18px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '11px',
+              maxHeight: '88dvh',
+              overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '16px', fontWeight: 800 }}>Detalle del pedido</span>
+              <button
+                type="button"
+                onClick={() => setSelectedOrderDetail(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: theme.textSecondary,
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div
+              style={{
+                backgroundColor: theme.cardSubtle,
+                border: `1px solid ${theme.border}`,
+                borderRadius: '14px',
+                padding: '12px',
+                fontSize: '13px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+              }}
+            >
+              <div>
+                <span style={{ color: theme.textMuted }}>Artículo: </span>
+                <strong>
+                  {selectedOrderDetail.quantity > 1 ? `(${selectedOrderDetail.quantity}x) ` : ''}
+                  {selectedOrderDetail.itemName}
+                </strong>
+              </div>
+              {isOwner && (
+                <div>
+                  <span style={{ color: theme.textMuted }}>Proveedor: </span>
+                  <strong>{selectedOrderDetail.supplier || 'Sin proveedor asignado'}</strong>
+                </div>
+              )}
+              <div>
+                <span style={{ color: theme.textMuted }}>Cliente / Orden: </span>
+                <strong>{selectedOrderDetail.clientRef || 'Stock general del taller'}</strong>
+              </div>
+              <div>
+                <span style={{ color: theme.textMuted }}>Costo total: </span>
+                <strong>{renderMoney(selectedOrderDetail.totalCost)}</strong>
+              </div>
+              {selectedOrderDetail.notes && (
+                <div>
+                  <span style={{ color: theme.textMuted }}>Notas: </span>
+                  <strong>{selectedOrderDetail.notes}</strong>
+                </div>
+              )}
+              <div>
+                <span style={{ color: theme.textMuted }}>Fecha registro: </span>
+                <strong>{formatDateTimeLabel(selectedOrderDetail.createdAt)}</strong>
+              </div>
+            </div>
+
+            {Array.isArray(selectedOrderDetail.groupedItems) && selectedOrderDetail.groupedItems.length > 0 && (
+              <div
+                style={{
+                  backgroundColor: theme.cardSubtle,
+                  border: `1px solid ${theme.borderStrong}`,
+                  borderRadius: '12px',
+                  padding: '10px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '5px',
+                }}
+              >
+                <div style={{ fontSize: '11.5px', fontWeight: 800, color: theme.accentGreenText }}>
+                  Ítems incluidos en este grupo ({selectedOrderDetail.groupedItems.length}):
+                </div>
+                {selectedOrderDetail.groupedItems.map((sub, i) => (
+                  <div key={sub.id || i} style={{ fontSize: '12px', color: theme.textPrimary }}>
+                    {i + 1}. {sub.quantity > 1 ? `${sub.quantity}x ` : ''}
+                    {sub.itemName} {sub.clientRef ? `(${sub.clientRef})` : ''}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '5px' }}>
+              {ORDER_STATUSES.map((st) => {
+                const isCurrent = selectedOrderDetail.status === st.id;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => handleCycleOrderStatus(selectedOrderDetail.id, st.id)}
+                    style={{
+                      padding: '7px 4px',
+                      borderRadius: '8px',
+                      border: isCurrent ? `1.5px solid ${st.color}` : `1px solid ${theme.border}`,
+                      backgroundColor: isCurrent ? st.bg : theme.inputBg,
+                      color: isCurrent ? st.color : theme.textMuted,
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {st.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const txt = [
+                  `*Pedido — ${data.shopName || 'Dubante de celulares'}*`,
+                  `• Artículo: ${selectedOrderDetail.quantity > 1 ? `${selectedOrderDetail.quantity}x ` : ''}${selectedOrderDetail.itemName}`,
+                  isOwner && selectedOrderDetail.supplier ? `• Proveedor: ${selectedOrderDetail.supplier}` : null,
+                  selectedOrderDetail.clientRef ? `• Cliente: ${selectedOrderDetail.clientRef}` : null,
+                  Number(selectedOrderDetail.totalCost) > 0
+                    ? `• Costo total: ${formatMoney(selectedOrderDetail.totalCost)}`
+                    : null,
+                  selectedOrderDetail.notes ? `• Notas: ${selectedOrderDetail.notes}` : null,
+                ]
+                  .filter(Boolean)
+                  .join('\n');
+                copyTextToClipboard(txt, 'Información del pedido copiada');
+              }}
+              style={{
+                width: '100%',
+                padding: '11px',
+                borderRadius: '11px',
+                border: `1px solid ${theme.accentGreenBright}`,
+                backgroundColor: theme.accentGreenSoft,
+                color: theme.accentGreenText,
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Copiar pedido al portapapeles
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL VISTA PREVIA / COPIADO DE PEDIDOS AGRUPADOS ================= */}
+      {groupedOrdersSummaryModal && (
+        <div
+          className="ios-backdrop-enter"
+          onClick={() => setGroupedOrdersSummaryModal(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 76,
+            backgroundColor: 'rgba(0, 0, 0, 0.82)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '18px',
+          }}
+        >
+          <div
+            className="ios-screen-enter"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '380px',
+              backgroundColor: theme.cardSolid,
+              border: `1.5px solid ${theme.borderStrong}`,
+              borderRadius: '22px',
+              padding: '18px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+              maxHeight: '88dvh',
+              overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '16px', fontWeight: 800 }}>
+                Lista agrupada ({groupedOrdersSummaryModal.items.length} pedidos)
+              </span>
+              <button
+                type="button"
+                onClick={() => setGroupedOrdersSummaryModal(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: theme.textSecondary,
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <pre
+              style={{
+                margin: 0,
+                whiteSpace: 'pre-wrap',
+                backgroundColor: theme.cardSubtle,
+                border: `1px solid ${theme.border}`,
+                borderRadius: '12px',
+                padding: '12px',
+                fontSize: '12px',
+                color: theme.textPrimary,
+                lineHeight: 1.5,
+              }}
+            >
+              {groupedOrdersSummaryModal.formattedText}
+            </pre>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  copyTextToClipboard(
+                    groupedOrdersSummaryModal.formattedText,
+                    'Lista de pedidos copiada'
+                  );
+                  setGroupedOrdersSummaryModal(null);
+                  setGroupSelectMode(false);
+                  setSelectedOrderIdsForGroup([]);
+                }}
+                style={{
+                  padding: '11px',
+                  borderRadius: '11px',
+                  border: `1px solid ${theme.accentGreenBright}`,
+                  backgroundColor: theme.accentGreenSoft,
+                  color: theme.accentGreenText,
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Copiar lista
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setGroupedOrdersSummaryModal(null);
+                  handleBuildGroupedOrders(true);
+                }}
+                style={{
+                  padding: '11px',
+                  borderRadius: '11px',
+                  border: 'none',
+                  backgroundColor: theme.accentGreen,
+                  color: '#FFFFFF',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Unir en 1 tarjeta
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= HOJA RÁPIDA AL PULSAR EL BOTÓN "+" GRANDE ================= */}
+      {showQuickAddSheet && (
+        <div
+          className="ios-backdrop-enter"
+          onClick={() => setShowQuickAddSheet(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 65,
+            backgroundColor: 'rgba(0, 0, 0, 0.75)',
+            display: 'flex',
+            alignItems: 'flex-end',
+            justifyContent: 'center',
+          }}
+        >
+          <div
+            className="ios-sheet-enter"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '480px',
+              backgroundColor: theme.cardSolid,
+              borderTop: `1px solid ${theme.borderStrong}`,
+              borderRadius: '24px 24px 0 0',
+              padding: '20px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+              <span style={{ fontSize: '16px', fontWeight: 800 }}>¿Qué deseas registrar?</span>
+              <button
+                type="button"
+                onClick={() => setShowQuickAddSheet(false)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: theme.textSecondary,
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowQuickAddSheet(false);
+                openNewRepairModal();
+              }}
+              style={{
+                width: '100%',
+                padding: '14px',
+                borderRadius: '14px',
+                border: 'none',
+                backgroundColor: theme.accentGreen,
+                color: '#FFFFFF',
+                fontSize: '15px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              + Arreglo (Entra en estado Recibido)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowQuickAddSheet(false);
+                setOrdersSubTab('ahora');
+                setActiveTab('pedidos');
+              }}
+              style={{
+                width: '100%',
+                padding: '14px',
+                borderRadius: '14px',
+                border: `1.5px solid ${theme.accentGreenBright}`,
+                backgroundColor: theme.accentGreenSoft,
+                color: theme.accentGreenText,
+                fontSize: '15px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              + Realizar pedido (Ahora o AliExpress / China)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL VISOR DE PATRÓN ANIMADO ================= */}
+      {patternViewerRepair && (
+        <div
+          className="ios-backdrop-enter"
+          onClick={() => setPatternViewerRepair(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 78,
+            backgroundColor: 'rgba(0, 0, 0, 0.82)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+        >
+          <div
+            className="ios-screen-enter"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '350px',
+              backgroundColor: theme.cardSolid,
+              border: `1.5px solid ${theme.borderStrong}`,
+              borderRadius: '22px',
+              padding: '20px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ fontSize: '15px', fontWeight: 800 }}>
+                  Patrón — Orden #{patternViewerRepair.orderNumber}
+                </div>
+                <div style={{ fontSize: '12px', color: theme.textSecondary }}>
+                  {patternViewerRepair.clientName} ({patternViewerRepair.deviceModel})
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPatternViewerRepair(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: theme.textSecondary,
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <PatternPlaybackViewer
+              sequence={patternViewerRepair.patternSequence || patternViewerRepair.patternPoints || []}
+              theme={theme}
+            />
+
+            <button
+              type="button"
+              onClick={() => setPatternViewerRepair(null)}
+              style={{
+                width: '100%',
+                padding: '11px',
+                borderRadius: '12px',
+                border: 'none',
+                backgroundColor: theme.accentGreen,
+                color: '#FFFFFF',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Cerrar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL REGISTRAR VENTA DE CELULAR ================= */}
+      {phoneToSell && (
+        <div
+          className="ios-backdrop-enter"
+          onClick={() => setPhoneToSell(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 75,
+            backgroundColor: 'rgba(0, 0, 0, 0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+        >
+          <form
+            className="ios-screen-enter"
+            onSubmit={handleConfirmSellPhone}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '350px',
+              backgroundColor: theme.cardSolid,
+              border: `1px solid ${theme.borderStrong}`,
+              borderRadius: '20px',
+              padding: '20px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+            }}
+          >
+            <div style={{ fontSize: '16px', fontWeight: 800 }}>
+              Vender {phoneToSell.model}
+            </div>
+            <input
+              type="text"
+              placeholder="Nombre del comprador (opcional)"
+              value={sellBuyerName}
+              onChange={(e) => setSellBuyerName(e.target.value)}
+              style={baseInputStyle}
+            />
+            <div>
+              <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
+                Precio final de venta
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={sellFinalPrice}
+                onChange={(e) => setSellFinalPrice(formatMoneyInput(e.target.value))}
+                style={{ ...baseInputStyle, fontWeight: 700 }}
+              />
+            </div>
+            <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
+              <button
+                type="button"
+                onClick={() => setPhoneToSell(null)}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: `1px solid ${theme.border}`,
+                  backgroundColor: theme.cardSubtle,
+                  color: theme.textPrimary,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  backgroundColor: theme.accentGreen,
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Confirmar venta
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================= MODAL REGISTRAR / EDITAR REPARACIÓN ================= */}
+      {showRepairModal && (
+        <div
+          className="ios-backdrop-enter"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 55,
+            backgroundColor: 'rgba(0, 0, 0, 0.8)',
+            display: 'flex',
+            alignItems: 'flex-end',
+            justifyContent: 'center',
+          }}
+        >
+          <form
+            className="ios-sheet-enter"
+            onSubmit={handleSaveRepair}
+            style={{
+              width: '100%',
+              maxWidth: '480px',
+              backgroundColor: theme.cardSolid,
+              borderTop: `1px solid ${theme.borderStrong}`,
+              borderRadius: '24px 24px 0 0',
+              padding: '20px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              boxSizing: 'border-box',
+              maxHeight: '92dvh',
+              overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '16px', fontWeight: 800 }}>
+                {editingRepairId ? 'Editar reparación' : `Registrar arreglo (Orden #${data.nextOrderNumber})`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowRepairModal(false)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: theme.textSecondary,
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {repError && (
+              <div
+                style={{
+                  backgroundColor: theme.dangerBg,
+                  border: `1px solid ${theme.danger}`,
+                  color: theme.danger,
+                  borderRadius: '10px',
+                  padding: '9px 11px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                }}
+              >
+                {repError}
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '8px' }}>
+              <input
+                type="text"
+                placeholder="Nombre del cliente *"
+                value={repClientName}
+                onChange={(e) => setRepClientName(e.target.value)}
+                style={baseInputStyle}
+              />
+              <input
+                type="tel"
+                placeholder="Teléfono / WhatsApp"
+                value={repClientPhone}
+                onChange={(e) => setRepClientPhone(e.target.value)}
+                style={baseInputStyle}
+              />
+            </div>
+
+            <input
+              type="text"
+              placeholder="Dirección del cliente"
+              value={repClientAddress}
+              onChange={(e) => setRepClientAddress(e.target.value)}
+              style={baseInputStyle}
+            />
+
+            <HierarchicalCatalogPicker
+              catalog={data.deviceCatalog}
+              partPresets={[]}
+              showPartSelector={false}
+              storageTags={false}
+              onSelectResult={(pickedModel) => setRepDeviceModel(pickedModel)}
+              theme={theme}
+            />
+
+            <input
+              type="text"
+              placeholder="Celular / Modelo * (o escríbelo directo)"
+              value={repDeviceModel}
+              onChange={(e) => setRepDeviceModel(e.target.value)}
+              style={{ ...baseInputStyle, fontWeight: 700 }}
+            />
+
+            <div>
+              <div style={{ fontSize: '11px', color: theme.textSecondary, marginBottom: '5px' }}>
+                Clave de desbloqueo del celular:
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', marginBottom: '7px' }}>
+                {[
+                  { id: 'pin', label: 'PIN / Texto' },
+                  { id: 'patron', label: 'Patrón' },
+                  { id: 'ninguna', label: 'Sin clave' },
+                ].map((lt) => {
+                  const active = repLockType === lt.id;
+                  return (
+                    <button
+                      key={lt.id}
+                      type="button"
+                      onClick={() => setRepLockType(lt.id)}
+                      style={{
+                        padding: '8px 6px',
+                        borderRadius: '10px',
+                        border: active ? `1.5px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                        backgroundColor: active ? theme.accentGreenSoft : theme.cardSubtle,
+                        color: active ? theme.accentGreenText : theme.textSecondary,
+                        fontSize: '11.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {lt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {repLockType === 'pin' && (
+                <input
+                  type="text"
+                  placeholder="Escribe el PIN o contraseña (Ej: 1044)"
+                  value={repPassword}
+                  onChange={(e) => setRepPassword(e.target.value)}
+                  style={baseInputStyle}
+                />
+              )}
+
+              {repLockType === 'patron' && (
+                <PatternPadInput
+                  sequence={repPatternSeq}
+                  onChange={setRepPatternSeq}
+                  theme={theme}
+                />
+              )}
+            </div>
+
+            <input
+              type="text"
+              placeholder="¿Qué arreglo se va a hacer? (Ej: Cambio de pantalla) *"
+              value={repWorkDesc}
+              onChange={(e) => setRepWorkDesc(e.target.value)}
+              style={baseInputStyle}
+            />
+
+            <input
+              type="text"
+              placeholder="¿Cómo se recibe el celular? (Ej: Pantalla partida, enciende)"
+              value={repReceivedState}
+              onChange={(e) => setRepReceivedState(e.target.value)}
+              style={baseInputStyle}
+            />
+
+            <div>
+              <div style={{ fontSize: '11px', color: theme.textSecondary, marginBottom: '5px' }}>
+                Condición de bandeja / accesorios:
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+                {(data.trayOptions || INITIAL_TRAY_OPTIONS).map((opt) => {
+                  const selected = repTrayStatus === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setRepTrayStatus(opt.id)}
+                      style={{
+                        padding: '8px 6px',
+                        borderRadius: '10px',
+                        border: selected ? `1.5px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                        backgroundColor: selected ? theme.accentGreenSoft : theme.cardSubtle,
+                        color: selected ? theme.accentGreenText : theme.textSecondary,
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <div>
+                <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '3px' }}>
+                  Valor total
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Ej: 150.000"
+                  value={repTotalPrice}
+                  onChange={(e) => setRepTotalPrice(formatMoneyInput(e.target.value))}
+                  style={{ ...baseInputStyle, fontWeight: 700 }}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '3px' }}>
+                  Abono inicial
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Ej: 50.000"
+                  value={repDeposit}
+                  onChange={(e) => setRepDeposit(formatMoneyInput(e.target.value))}
+                  style={{ ...baseInputStyle, fontWeight: 700 }}
+                />
+              </div>
+            </div>
+
+            {editingRepairId ? (
+              <div>
+                <div style={{ fontSize: '11px', color: theme.textSecondary, marginBottom: '5px' }}>
+                  Estado del trabajo:
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
+                  {REPAIR_STATUSES.map((st) => {
+                    const selected = repStatus === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setRepStatus(st.id)}
+                        style={{
+                          padding: '7px 4px',
+                          borderRadius: '9px',
+                          border: selected ? `1.5px solid ${st.color}` : `1px solid ${theme.border}`,
+                          backgroundColor: selected ? st.bg : theme.cardSubtle,
+                          color: selected ? st.color : theme.textSecondary,
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {st.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div
+                style={{
+                  backgroundColor: theme.accentGreenSoft,
+                  border: `1px solid ${theme.borderStrong}`,
+                  borderRadius: '10px',
+                  padding: '8px 10px',
+                  fontSize: '11.5px',
+                  color: theme.accentGreenText,
+                  fontWeight: 700,
+                }}
+              >
+                Estado inicial: Recibido (luego podrás cambiarlo a En reparación, Listo o Entregado)
+              </div>
+            )}
+
+            <input
+              type="text"
+              placeholder="Notas adicionales del trabajo (opcional)"
+              value={repNotes}
+              onChange={(e) => setRepNotes(e.target.value)}
+              style={baseInputStyle}
+            />
+
+            <button
+              type="submit"
+              style={{
+                width: '100%',
+                padding: '13px',
+                borderRadius: '14px',
+                border: 'none',
+                backgroundColor: theme.accentGreen,
+                color: '#FFFFFF',
+                fontSize: '14px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                marginTop: '2px',
+              }}
+            >
+              {editingRepairId ? 'Guardar cambios' : 'Guardar en Recibido'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* ================= MODAL DETALLE DE REPARACIÓN + VER PATRÓN + REGISTRAR ABONO ================= */}
+      {selectedRepairDetail && (() => {
+        const rep = selectedRepairDetail;
+        const trayMeta = (data.trayOptions || INITIAL_TRAY_OPTIONS).find(
+          (t) => t.id === rep.trayStatus
+        );
+        const total = Number(rep.totalPrice) || 0;
+        const paid = Number(rep.deposit) || 0;
+        const pending = Math.max(0, total - paid);
+        const seq = rep.patternSequence || rep.patternPoints;
+        const hasPattern =
+          (rep.lockType === 'patron' || rep.passwordType === 'pattern') &&
+          Array.isArray(seq) &&
+          seq.length > 0;
+        const warrantyDaysLeft = getRemainingWarrantyDays(rep);
+
+        return (
+          <div
+            className="ios-backdrop-enter"
+            onClick={() => setSelectedRepairDetail(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 60,
+              backgroundColor: 'rgba(0, 0, 0, 0.8)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '18px',
+            }}
+          >
+            <div
+              className="ios-screen-enter"
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: '390px',
+                backgroundColor: theme.cardSolid,
+                border: `1px solid ${theme.borderStrong}`,
+                borderRadius: '22px',
+                padding: '18px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '11px',
+                maxHeight: '90dvh',
+                overflowY: 'auto',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: '16px', fontWeight: 800 }}>
+                  Orden #{rep.orderNumber} — {rep.clientName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRepairDetail(null)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: theme.textSecondary,
+                    fontSize: '18px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div
+                style={{
+                  backgroundColor: theme.cardSubtle,
+                  border: `1px solid ${theme.border}`,
+                  borderRadius: '14px',
+                  padding: '12px',
+                  fontSize: '12.5px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                }}
+              >
+                <div><span style={{ color: theme.textMuted }}>Equipo:</span> <strong>{rep.deviceModel}</strong></div>
+                <div><span style={{ color: theme.textMuted }}>Arreglo:</span> <strong>{rep.workDescription}</strong></div>
+                {rep.receivedState && (
+                  <div><span style={{ color: theme.textMuted }}>Cómo se recibió:</span> <strong>{rep.receivedState}</strong></div>
+                )}
+                <div><span style={{ color: theme.textMuted }}>Bandeja / Accesorios:</span> <strong>{trayMeta?.label || 'Con bandeja SIM'}</strong></div>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                  <div>
+                    <span style={{ color: theme.textMuted }}>Clave / Patrón:</span>{' '}
+                    <strong>{getLockSummaryLabel(rep)}</strong>
+                  </div>
+                  {hasPattern && (
+                    <button
+                      type="button"
+                      onClick={() => setPatternViewerRepair({ ...rep, patternSequence: seq })}
+                      style={{
+                        padding: '5px 10px',
+                        borderRadius: '8px',
+                        border: `1px solid ${theme.accentGreenBright}`,
+                        backgroundColor: theme.accentGreenSoft,
+                        color: theme.accentGreenText,
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Ver patrón
+                    </button>
+                  )}
+                </div>
+
+                {rep.clientPhone && (
+                  <div><span style={{ color: theme.textMuted }}>Teléfono:</span> <strong>{rep.clientPhone}</strong></div>
+                )}
+                {rep.clientAddress && (
+                  <div><span style={{ color: theme.textMuted }}>Dirección:</span> <strong>{rep.clientAddress}</strong></div>
+                )}
+                {rep.notes && (
+                  <div><span style={{ color: theme.textMuted }}>Notas:</span> <strong>{rep.notes}</strong></div>
+                )}
+                <div><span style={{ color: theme.textMuted }}>Ingreso:</span> <strong>{formatDateTimeLabel(rep.createdAt)}</strong></div>
+                {rep.createdBy && (
+                  <div><span style={{ color: theme.textMuted }}>Registrado por:</span> <strong>{rep.createdBy}</strong></div>
+                )}
+                {warrantyDaysLeft !== null && (
+                  <div>
+                    <span style={{ color: theme.textMuted }}>Garantía:</span>{' '}
+                    <strong style={{ color: theme.accentGreenText }}>
+                      Quedan {warrantyDaysLeft} días (se borra automáticamente a los 20 días)
+                    </strong>
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
+                {REPAIR_STATUSES.map((st) => {
+                  const active = rep.status === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => handleUpdateRepairStatus(rep.id, st.id)}
+                      style={{
+                        padding: '7px 4px',
+                        borderRadius: '9px',
+                        border: active ? `1.5px solid ${st.color}` : `1px solid ${theme.border}`,
+                        backgroundColor: active ? st.bg : theme.cardSubtle,
+                        color: active ? st.color : theme.textMuted,
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {st.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {pending > 0 && (
+                <form
+                  onSubmit={handleAddRepairPayment}
+                  style={{
+                    backgroundColor: theme.cardSubtle,
+                    border: `1px solid ${theme.accentGreenBright}`,
+                    borderRadius: '13px',
+                    padding: '10px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '7px',
+                  }}
+                >
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: theme.accentGreenText }}>
+                    Registrar abono (Saldo pendiente: {formatMoney(pending)})
+                  </div>
+                  <div style={{ display: 'flex', gap: '7px' }}>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder={`Máx. ${formatMoney(pending)}`}
+                      value={extraDepositInput}
+                      onChange={(e) => setExtraDepositInput(formatMoneyInput(e.target.value))}
+                      style={{ ...baseInputStyle, flex: 1 }}
+                    />
+                    <button
+                      type="submit"
+                      style={{
+                        padding: '9px 13px',
+                        borderRadius: '10px',
+                        border: 'none',
+                        backgroundColor: theme.accentGreen,
+                        color: '#FFFFFF',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Abonar
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => handleCopyRepairInfo(rep)}
+                  style={{
+                    padding: '10px',
+                    borderRadius: '11px',
+                    border: `1px solid ${theme.accentGreenBright}`,
+                    backgroundColor: theme.accentGreenSoft,
+                    color: theme.accentGreenText,
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Copiar datos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedRepairDetail(null);
+                    setInvoiceRepair(rep);
+                  }}
+                  style={{
+                    padding: '10px',
+                    borderRadius: '11px',
+                    border: 'none',
+                    backgroundColor: theme.accentGreen,
+                    color: '#FFFFFF',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Ver Factura
+                </button>
+              </div>
+
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => setRepairToDelete(rep)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: theme.danger,
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    paddingTop: '2px',
+                  }}
+                >
+                  Eliminar este registro
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ================= VISTA FACTURA IMPRIMIBLE / DESCARGABLE PDF ================= */}
+      {invoiceRepair && (() => {
+        const rep = invoiceRepair;
+        const trayMeta = (data.trayOptions || INITIAL_TRAY_OPTIONS).find(
+          (t) => t.id === rep.trayStatus
+        );
+        const total = Number(rep.totalPrice) || 0;
+        const paid = Number(rep.deposit) || 0;
+        const pending = Math.max(0, total - paid);
+
+        return (
+          <div
+            id="dubante-invoice-sheet"
+            className="ios-screen-enter"
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 80,
+              backgroundColor: theme.bg,
+              color: theme.textPrimary,
+              overflowY: 'auto',
+              paddingTop: 'calc(24px + env(safe-area-inset-top))',
+              paddingRight: '16px',
+              paddingBottom: '34px',
+              paddingLeft: '16px',
+            }}
+          >
+            <div style={{ maxWidth: '480px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div className="no-print-btn" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => setInvoiceRepair(null)}
+                  style={{
+                    padding: '9px 13px',
+                    borderRadius: '11px',
+                    border: `1px solid ${theme.borderStrong}`,
+                    backgroundColor: theme.cardSolid,
+                    color: theme.textPrimary,
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  ← Volver
+                </button>
+
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    style={{
+                      padding: '9px 12px',
+                      borderRadius: '11px',
+                      border: `1px solid ${theme.accentGreenBright}`,
+                      backgroundColor: theme.accentGreenSoft,
+                      color: theme.accentGreenText,
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Imprimir
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadInvoicePDF(rep)}
+                    style={{
+                      padding: '9px 13px',
+                      borderRadius: '11px',
+                      border: 'none',
+                      backgroundColor: theme.accentGreen,
+                      color: '#FFFFFF',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Descargar PDF
+                  </button>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  background: theme.card,
+                  border: `1.5px solid ${theme.borderStrong}`,
+                  borderRadius: '18px',
+                  padding: '18px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                }}
+              >
+                <div style={{ borderBottom: `1px solid ${theme.border}`, paddingBottom: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '18px', fontWeight: 800 }}>
+                      {data.shopName || 'Dubante de celulares'}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 800,
+                        padding: '4px 10px',
+                        borderRadius: '8px',
+                        backgroundColor: theme.accentGreenSoft,
+                        color: theme.accentGreenText,
+                      }}
+                    >
+                      ORDEN #{rep.orderNumber}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '11px', color: theme.textSecondary, marginTop: '4px' }}>
+                    Fecha: {formatDateTimeLabel(rep.createdAt)}
+                    {data.shopPhone ? ` • Tel: ${data.shopPhone}` : ''}
+                    {data.shopAddress ? ` • ${data.shopAddress}` : ''}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: '11px', fontWeight: 800, color: theme.textMuted, marginBottom: '4px' }}>
+                    DATOS DEL CLIENTE
+                  </div>
+                  <div style={{ fontSize: '13px', lineHeight: 1.5 }}>
+                    <div><strong>Nombre:</strong> {rep.clientName}</div>
+                    {rep.clientPhone && <div><strong>Teléfono:</strong> {rep.clientPhone}</div>}
+                    {rep.clientAddress && <div><strong>Dirección:</strong> {rep.clientAddress}</div>}
+                  </div>
+                </div>
+
+                <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: '10px' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 800, color: theme.textMuted, marginBottom: '4px' }}>
+                    EQUIPO Y SERVICIO TÉCNICO
+                  </div>
+                  <div style={{ fontSize: '13px', lineHeight: 1.55 }}>
+                    <div><strong>Celular:</strong> {rep.deviceModel}</div>
+                    <div><strong>Trabajo / Arreglo:</strong> {rep.workDescription}</div>
+                    {rep.receivedState && <div><strong>Estado al recibir:</strong> {rep.receivedState}</div>}
+                    <div><strong>Bandeja / Accesorios:</strong> {trayMeta?.label || 'Con bandeja SIM'}</div>
+                    <div><strong>Contraseña / Patrón:</strong> {getLockSummaryLabel(rep)}</div>
+                    {rep.notes && <div><strong>Notas:</strong> {rep.notes}</div>}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    borderTop: `1px solid ${theme.border}`,
+                    paddingTop: '12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px',
+                    fontSize: '13px',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: theme.textSecondary }}>Valor total del servicio:</span>
+                    <strong>{formatMoney(total)}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span style={{ color: theme.textSecondary }}>Total abonado:</span>
+                    <strong style={{ color: theme.success }}>{formatMoney(paid)}</strong>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      fontSize: '16px',
+                      paddingTop: '6px',
+                      borderTop: `1px dashed ${theme.borderStrong}`,
+                    }}
+                  >
+                    <span style={{ fontWeight: 800 }}>Saldo pendiente:</span>
+                    <strong style={{ color: pending > 0 ? theme.danger : theme.success }}>
+                      {formatMoney(pending)}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ================= MODALES DE CONFIRMACIÓN ================= */}
+      {repairToDelete && (
+        <div
+          className="ios-backdrop-enter"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 85,
+            backgroundColor: 'rgba(0,0,0,0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+        >
+          <div
+            className="ios-screen-enter"
+            style={{
+              width: '100%',
+              maxWidth: '340px',
+              backgroundColor: theme.cardSolid,
+              border: `1px solid ${theme.borderStrong}`,
+              borderRadius: '20px',
+              padding: '20px',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ fontSize: '16px', fontWeight: 700, marginBottom: '6px' }}>
+              ¿Eliminar orden #{repairToDelete.orderNumber}?
+            </div>
+            <div style={{ fontSize: '13px', color: theme.textSecondary, marginBottom: '16px' }}>
+              Se borrará el registro de {repairToDelete.clientName} ({repairToDelete.deviceModel}).
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => setRepairToDelete(null)}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: `1px solid ${theme.border}`,
+                  backgroundColor: theme.cardSubtle,
+                  color: theme.textPrimary,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteRepair}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  backgroundColor: theme.danger,
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Sí, eliminar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {orderToDelete && (
+        <div
+          className="ios-backdrop-enter"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 85,
+            backgroundColor: 'rgba(0,0,0,0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+        >
+          <div
+            className="ios-screen-enter"
+            style={{
+              width: '100%',
+              maxWidth: '340px',
+              backgroundColor: theme.cardSolid,
+              border: `1px solid ${theme.borderStrong}`,
+              borderRadius: '20px',
+              padding: '20px',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ fontSize: '16px', fontWeight: 700, marginBottom: '6px' }}>
+              ¿Eliminar este pedido?
+            </div>
+            <div style={{ fontSize: '13px', color: theme.textSecondary, marginBottom: '16px' }}>
+              Se quitará "{orderToDelete.itemName}" de tu lista.
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => setOrderToDelete(null)}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: `1px solid ${theme.border}`,
+                  backgroundColor: theme.cardSubtle,
+                  color: theme.textPrimary,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteOrder}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  backgroundColor: theme.danger,
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Sí, eliminar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {chinaToDelete && (
+        <div
+          className="ios-backdrop-enter"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 85,
+            backgroundColor: 'rgba(0,0,0,0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+        >
+          <div
+            className="ios-screen-enter"
+            style={{
+              width: '100%',
+              maxWidth: '340px',
+              backgroundColor: theme.cardSolid,
+              border: `1px solid ${theme.borderStrong}`,
+              borderRadius: '20px',
+              padding: '20px',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ fontSize: '16px', fontWeight: 700, marginBottom: '6px' }}>
+              ¿Eliminar pedido de AliExpress?
+            </div>
+            <div style={{ fontSize: '13px', color: theme.textSecondary, marginBottom: '16px' }}>
+              Se quitará "{chinaToDelete.itemName}" de la lista.
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => setChinaToDelete(null)}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: `1px solid ${theme.border}`,
+                  backgroundColor: theme.cardSubtle,
+                  color: theme.textPrimary,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteChinaOrder}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  backgroundColor: theme.danger,
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Sí, eliminar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {wishToDelete && (
+        <div
+          className="ios-backdrop-enter"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 85,
+            backgroundColor: 'rgba(0,0,0,0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+        >
+          <div
+            className="ios-screen-enter"
+            style={{
+              width: '100%',
+              maxWidth: '340px',
+              backgroundColor: theme.cardSolid,
+              border: `1px solid ${theme.borderStrong}`,
+              borderRadius: '20px',
+              padding: '20px',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ fontSize: '16px', fontWeight: 700, marginBottom: '6px' }}>
+              ¿Eliminar de Lista de Deseos?
+            </div>
+            <div style={{ fontSize: '13px', color: theme.textSecondary, marginBottom: '16px' }}>
+              Se quitará "{wishToDelete.name}" de tus deseos.
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => setWishToDelete(null)}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: `1px solid ${theme.border}`,
+                  backgroundColor: theme.cardSubtle,
+                  color: theme.textPrimary,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteWish}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  backgroundColor: theme.danger,
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Sí, eliminar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {phoneToDelete && (
+        <div
+          className="ios-backdrop-enter"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 85,
+            backgroundColor: 'rgba(0,0,0,0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+        >
+          <div
+            className="ios-screen-enter"
+            style={{
+              width: '100%',
+              maxWidth: '340px',
+              backgroundColor: theme.cardSolid,
+              border: `1px solid ${theme.borderStrong}`,
+              borderRadius: '20px',
+              padding: '20px',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ fontSize: '16px', fontWeight: 700, marginBottom: '6px' }}>
+              ¿Eliminar este celular?
+            </div>
+            <div style={{ fontSize: '13px', color: theme.textSecondary, marginBottom: '16px' }}>
+              Se quitará "{phoneToDelete.model}" del inventario.
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => setPhoneToDelete(null)}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: `1px solid ${theme.border}`,
+                  backgroundColor: theme.cardSubtle,
+                  color: theme.textPrimary,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeletePhone}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  backgroundColor: theme.danger,
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Sí, eliminar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {resetStep === 1 && isOwner && (
+        <div
+          className="ios-backdrop-enter"
+          onClick={() => setResetStep(0)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 85,
+            backgroundColor: 'rgba(0,0,0,0.82)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+        >
+          <div
+            className="ios-screen-enter"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '340px',
+              backgroundColor: theme.cardSolid,
+              border: `1.5px solid ${theme.danger}`,
+              borderRadius: '20px',
+              padding: '20px',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ fontSize: '16px', fontWeight: 800, color: theme.danger, marginBottom: '8px' }}>
+              ¿Borrar todos los datos?
+            </div>
+            <div style={{ fontSize: '13px', color: theme.textSecondary, marginBottom: '16px' }}>
+              Se eliminarán todas las reparaciones, pedidos, deseos y celulares guardados en la nube y en este dispositivo.
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => setResetStep(0)}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: `1px solid ${theme.border}`,
+                  backgroundColor: theme.cardSubtle,
+                  color: theme.textPrimary,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const fresh = {
+                    ...DEFAULT_DATA,
+                    firstOpenedAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString(),
+                  };
+                  localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+                  setData(fresh);
+                  setResetStep(0);
+                  setActiveTab('reparaciones');
+                  showToast('Aplicación reiniciada en cero');
+                }}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  backgroundColor: theme.danger,
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Sí, borrar todo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= BARRA INFERIOR DE NAVEGACIÓN ================= */}
+      <nav
+        style={{
+          position: 'fixed',
+          bottom: 0,
+          left: 0,
+          right: 0,
+          zIndex: 30,
+          backgroundColor: theme.navBg,
+          borderTop: `1px solid ${theme.border}`,
+          padding: '8px 6px calc(10px + env(safe-area-inset-bottom))',
+          overflow: 'visible',
+        }}
+      >
+        <div
+          style={{
+            maxWidth: '480px',
+            margin: '0 auto',
+            display: 'grid',
+            gridTemplateColumns: isOwner ? 'repeat(4, 1fr) 74px' : 'repeat(3, 1fr) 74px',
+            alignItems: 'center',
+            gap: '2px',
+            position: 'relative',
+          }}
+        >
+          {[
+            {
+              id: 'reparaciones',
+              label: 'Taller',
+              ownerOnly: false,
+              icon: (
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                </svg>
+              ),
+            },
+            {
+              id: 'pedidos',
+              label: 'Pedidos',
+              ownerOnly: false,
+              icon: (
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <path d="M16 10a4 4 0 0 1-8 0" />
+                </svg>
+              ),
+            },
+            {
+              id: 'celulares',
+              label: 'Celulares',
+              ownerOnly: false,
+              icon: (
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <rect x="6" y="2" width="12" height="20" rx="2.5" />
+                  <line x1="11" y1="18" x2="13" y2="18" />
+                </svg>
+              ),
+            },
+            {
+              id: 'estadisticas',
+              label: 'Estadíst.',
+              ownerOnly: true,
+              icon: (
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <line x1="18" y1="20" x2="18" y2="10" />
+                  <line x1="12" y1="20" x2="12" y2="4" />
+                  <line x1="6" y1="20" x2="6" y2="14" />
+                </svg>
+              ),
+            },
+          ]
+            .filter((tab) => !tab.ownerOnly || isOwner)
+            .map((tab) => {
+              const active =
+                activeTab === tab.id || (tab.id === 'reparaciones' && activeTab === 'movimientos');
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: '6px 2px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '4px',
+                    color: active ? theme.accentGreenText : theme.textMuted,
+                    fontSize: '10px',
+                    fontWeight: active ? 700 : 500,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+
+          {/* Botón "+" doble de grande sobresaliendo en la parte inferior derecha */}
+          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', position: 'relative' }}>
+            <button
+              type="button"
+              onClick={() => setShowQuickAddSheet(true)}
+              title="Nuevo arreglo o pedido"
+              style={{
+                width: '66px',
+                height: '66px',
+                borderRadius: '50%',
+                border: `3px solid ${theme.bg}`,
+                background: theme.iconCircleBg,
+                color: '#FFFFFF',
+                fontSize: '36px',
+                fontWeight: 700,
+                lineHeight: 1,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                transform: 'translateY(-16px)',
+                boxShadow: '0 10px 26px rgba(0, 168, 132, 0.55)',
+              }}
+            >
+              +
+            </button>
+          </div>
+        </div>
+      </nav>
+    </div>
+  );
+}
