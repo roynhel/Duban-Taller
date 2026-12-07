@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-const APP_VERSION = 'v1.3.4';
+const APP_VERSION = 'v1.3.6';
 const STORAGE_KEY = 'dubante_celulares_persistent_data';
 const SYNC_ROW_ID = 'duban_taller_main_state';
 const ROLE_PREF_KEY = 'duban_taller_selected_role';
@@ -21,7 +21,7 @@ const INITIAL_APP_USERS = [
   {
     id: 'usr-dueno-1',
     username: 'dueno',
-    displayName: 'Dueño Principal',
+    displayName: 'Administrador Principal',
     pin: '123456',
     role: 'dueno',
     active: true,
@@ -69,10 +69,10 @@ const getActorLabel = (userOrEmail, preferredRole = 'dueno') => {
   if (userOrEmail && typeof userOrEmail === 'object') {
     const labelName = userOrEmail.displayName || userOrEmail.username;
     if (labelName) {
-      return role === 'trabajador' ? `Trabajador (${labelName})` : `Dueño (${labelName})`;
+      return role === 'trabajador' ? `Trabajador (${labelName})` : `Administrador (${labelName})`;
     }
   }
-  return role === 'trabajador' ? 'Trabajador' : 'Dueño';
+  return role === 'trabajador' ? 'Trabajador' : 'Administrador';
 };
 
 // Catálogo base organizado por Marca -> Línea / Serie numérica -> Modelos exactos
@@ -634,7 +634,7 @@ const DEFAULT_DATA = {
   ownerName: 'Duban Taller',
   shopPhone: '',
   shopAddress: '',
-  shopLogo: '/logo-duban.png',
+  shopLogo: '/logotipo%20duban.jpg',
   theme: 'dark',
   currency: 'COP',
   repairs: [],
@@ -735,7 +735,13 @@ const getRemainingWarrantyDays = (rep) => {
 const BrandLogoMark = ({ logoSrc, size = 40, borderRadius = '12px', theme }) => {
   const candidateSources = useMemo(() => {
     const custom = (logoSrc || '').trim();
-    const defaults = ['/logo-duban.png', '/logo-duban.png.jpg', '/logo-duban.jpg'];
+    const defaults = [
+      '/logotipo%20duban.jpg',
+      '/logotipo duban.jpg',
+      '/logo-duban.png',
+      '/logo-duban.png.jpg',
+      '/logo-duban.jpg',
+    ];
     if (custom && custom !== '/logo-duban.png') {
       return [custom, ...defaults];
     }
@@ -796,7 +802,7 @@ const BrandLogoMark = ({ logoSrc, size = 40, borderRadius = '12px', theme }) => 
         fontWeight: 800,
         fontSize: `${Math.round(size * 0.38)}px`,
         flexShrink: 0,
-        boxShadow: '0 4px 12px rgba(0, 168, 132, 0.3)',
+        boxShadow: '0 4px 12px rgba(14, 165, 233, 0.35)',
       }}
     >
       DT
@@ -1093,7 +1099,7 @@ const HierarchicalCatalogPicker = ({
                 padding: '7px 11px',
                 borderRadius: '10px',
                 border: `1.5px solid ${theme.accentGreenBright}`,
-                backgroundColor: theme.accentGreenSoft,
+                background: theme.accentGreenSoft,
                 color: theme.accentGreenText,
                 fontSize: '11.5px',
                 fontWeight: 700,
@@ -1511,7 +1517,7 @@ const PatternPlaybackViewer = ({ sequence, theme }) => {
           fontSize: '13px',
           fontWeight: 800,
           color: theme.accentGreenText,
-          backgroundColor: theme.accentGreenSoft,
+          background: theme.accentGreenSoft,
           padding: '6px 12px',
           borderRadius: '999px',
         }}
@@ -1580,7 +1586,7 @@ const PatternPlaybackViewer = ({ sequence, theme }) => {
                 r={isSelected ? 20 : 14}
                 fill={
                   isFirst
-                    ? '#25D366'
+                    ? '#38BDF8'
                     : isSelected
                     ? theme.accentGreen
                     : 'rgba(148, 163, 184, 0.14)'
@@ -1625,7 +1631,7 @@ const PatternPlaybackViewer = ({ sequence, theme }) => {
           padding: '10px',
           borderRadius: '11px',
           border: `1.5px solid ${theme.accentGreenBright}`,
-          backgroundColor: theme.accentGreenSoft,
+          background: theme.accentGreenSoft,
           color: theme.accentGreenText,
           fontSize: '13px',
           fontWeight: 700,
@@ -1717,9 +1723,15 @@ const normalizeStoredData = (parsed) => {
       ? parsed.trayOptions
       : INITIAL_TRAY_OPTIONS;
 
+  const resolvedShopLogo =
+    !parsed?.shopLogo || parsed.shopLogo === '/logo-duban.png'
+      ? '/logotipo%20duban.jpg'
+      : parsed.shopLogo;
+
   return {
     ...DEFAULT_DATA,
     ...parsed,
+    shopLogo: resolvedShopLogo,
     repairs: cleanedRepairs,
     orders: Array.isArray(parsed?.orders) ? parsed.orders : [],
     chinaOrders: Array.isArray(parsed?.chinaOrders) ? parsed.chinaOrders : [],
@@ -2036,7 +2048,7 @@ export default function App() {
   const isDark = deviceTheme === 'system' ? systemPrefersDark : deviceTheme === 'dark';
 
   useEffect(() => {
-    const rootBg = isDark ? '#060807' : '#F3F7F4';
+    const rootBg = isDark ? '#05090E' : '#F0F7FC';
     document.documentElement.style.backgroundColor = rootBg;
     document.body.style.backgroundColor = rootBg;
     document.body.style.margin = '0';
@@ -2063,24 +2075,96 @@ export default function App() {
       document.addEventListener('gesturechange', preventGesture, { passive: false });
       document.addEventListener('gestureend', preventGesture, { passive: false });
 
-      const activeLogo = (data.shopLogo || '').trim() || '/logo-duban.png';
-      let appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
-      if (!appleIcon) {
-        appleIcon = document.createElement('link');
-        appleIcon.setAttribute('rel', 'apple-touch-icon');
-        document.head.appendChild(appleIcon);
-      }
-      appleIcon.setAttribute('href', activeLogo);
+      let cancelledIconSync = false;
+      const customLogo = (data.shopLogo || '').trim();
+      const candidates = [
+        customLogo,
+        '/logotipo%20duban.jpg',
+        '/logotipo duban.jpg',
+        '/logo-duban.png',
+        '/logo-duban.png.jpg',
+        '/logo-duban.jpg',
+      ].filter((v, idx, arr) => v && arr.indexOf(v) === idx);
 
-      let favIcon = document.querySelector('link[rel="icon"]');
-      if (!favIcon) {
-        favIcon = document.createElement('link');
-        favIcon.setAttribute('rel', 'icon');
-        document.head.appendChild(favIcon);
-      }
-      favIcon.setAttribute('href', activeLogo);
+      const applyHeadIcons = (resolvedHref) => {
+        if (cancelledIconSync || !resolvedHref) return;
+        const rels = ['icon', 'shortcut icon', 'apple-touch-icon', 'apple-touch-icon-precomposed'];
+        rels.forEach((relName) => {
+          const existing = document.querySelectorAll(`link[rel="${relName}"]`);
+          if (existing.length > 0) {
+            existing.forEach((el) => {
+              el.setAttribute('href', resolvedHref);
+              if (relName === 'icon') el.setAttribute('type', 'image/png');
+            });
+          } else {
+            const linkEl = document.createElement('link');
+            linkEl.setAttribute('rel', relName);
+            if (relName === 'icon') linkEl.setAttribute('type', 'image/png');
+            linkEl.setAttribute('href', resolvedHref);
+            document.head.appendChild(linkEl);
+          }
+        });
+
+        try {
+          const manifestObj = {
+            name: data.shopName || 'Duban Taller de Celulares',
+            short_name: 'Duban Taller',
+            start_url: '/',
+            display: 'standalone',
+            background_color: '#05090E',
+            theme_color: '#05090E',
+            icons: [
+              { src: resolvedHref, sizes: '192x192', type: 'image/png' },
+              { src: resolvedHref, sizes: '512x512', type: 'image/png' },
+            ],
+          };
+          const manifestBlob = new Blob([JSON.stringify(manifestObj)], {
+            type: 'application/manifest+json',
+          });
+          const manifestUrl = URL.createObjectURL(manifestBlob);
+          let manifestLink = document.querySelector('link[rel="manifest"]');
+          if (!manifestLink) {
+            manifestLink = document.createElement('link');
+            manifestLink.setAttribute('rel', 'manifest');
+            document.head.appendChild(manifestLink);
+          }
+          manifestLink.setAttribute('href', manifestUrl);
+        } catch {
+          // Ignorar
+        }
+      };
+
+      const tryLoadCandidate = (index) => {
+        if (cancelledIconSync || index >= candidates.length) return;
+        const urlToTry = candidates[index];
+        const testImg = new Image();
+        testImg.crossOrigin = 'anonymous';
+        testImg.onload = () => {
+          if (cancelledIconSync) return;
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = 180;
+            canvas.height = 180;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(testImg, 0, 0, 180, 180);
+            const pngDataUrl = canvas.toDataURL('image/png', 0.95);
+            applyHeadIcons(pngDataUrl);
+          } catch {
+            applyHeadIcons(urlToTry);
+          }
+        };
+        testImg.onerror = () => {
+          tryLoadCandidate(index + 1);
+        };
+        testImg.src = urlToTry.startsWith('data:')
+          ? urlToTry
+          : `${urlToTry}${urlToTry.includes('?') ? '&' : '?'}v=${APP_VERSION}`;
+      };
+
+      tryLoadCandidate(0);
 
       return () => {
+        cancelledIconSync = true;
         document.removeEventListener('gesturestart', preventGesture);
         document.removeEventListener('gesturechange', preventGesture);
         document.removeEventListener('gestureend', preventGesture);
@@ -2099,7 +2183,7 @@ export default function App() {
 
   // Si un trabajador estaba en Estadísticas y cambia de sesión, volver a Taller
   useEffect(() => {
-    if (sessionUser && !isOwner && activeTab === 'estadisticas') {
+    if (sessionUser && !isOwner && (activeTab === 'estadisticas' || activeTab === 'deseos')) {
       setActiveTab('reparaciones');
     }
   }, [sessionUser, isOwner, activeTab]);
@@ -2252,70 +2336,70 @@ export default function App() {
     () =>
       isDark
         ? {
-            bg: '#060807',
-            headerBg: '#060807',
-            card: 'linear-gradient(180deg, #121815 0%, #090C0B 100%)',
-            heroCard: 'linear-gradient(180deg, #434C5E 0%, #252B37 100%)',
-            heroBorder: 'rgba(241, 245, 249, 0.72)',
-            heroShadow: '0 14px 34px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(226, 232, 240, 0.35)',
-            heroLabel: '#E2E8F0',
-            heroSubCard: 'rgba(15, 19, 26, 0.68)',
-            heroSubBorder: 'rgba(226, 232, 240, 0.22)',
-            heroMuted: '#CBD5E1',
-            silverGradient: 'linear-gradient(180deg, #FFFFFF 0%, #E2E8F0 55%, #94A3B8 100%)',
-            cardSolid: '#0B0F0D',
-            cardSubtle: '#121815',
-            border: 'rgba(255, 255, 255, 0.1)',
-            borderStrong: 'rgba(37, 211, 102, 0.35)',
-            textPrimary: '#FFFFFF',
-            textSecondary: '#C8D3CD',
-            textMuted: '#86968E',
-            accentGreen: '#00A884',
-            accentGreenBright: '#25D366',
-            accentGreenSoft: 'rgba(37, 211, 102, 0.16)',
-            accentGreenText: '#25D366',
-            iconCircleBg: 'linear-gradient(145deg, #25D366 0%, #008069 100%)',
+            bg: '#05090E',
+            headerBg: 'rgba(6, 12, 20, 0.94)',
+            card: 'linear-gradient(165deg, #0E1A28 0%, #081019 60%, #060B12 100%)',
+            heroCard: 'linear-gradient(145deg, #0C4A6E 0%, #075985 45%, #0B192C 100%)',
+            heroBorder: 'rgba(125, 211, 252, 0.58)',
+            heroShadow: '0 16px 38px rgba(2, 132, 199, 0.28), 0 0 0 1px rgba(56, 189, 248, 0.25)',
+            heroLabel: '#BAE6FD',
+            heroSubCard: 'linear-gradient(180deg, rgba(8, 20, 34, 0.72) 0%, rgba(5, 13, 24, 0.84) 100%)',
+            heroSubBorder: 'rgba(125, 211, 252, 0.26)',
+            heroMuted: '#BAE6FD',
+            silverGradient: 'linear-gradient(180deg, #FFFFFF 0%, #E0F2FE 55%, #7DD3FC 100%)',
+            cardSolid: '#09121C',
+            cardSubtle: '#0E1B2A',
+            border: 'rgba(125, 211, 252, 0.12)',
+            borderStrong: 'rgba(56, 189, 248, 0.42)',
+            textPrimary: '#F8FAFC',
+            textSecondary: '#C7DDF0',
+            textMuted: '#7E9BB5',
+            accentGreen: '#0284C7',
+            accentGreenBright: '#38BDF8',
+            accentGreenSoft: 'linear-gradient(135deg, rgba(56, 189, 248, 0.22) 0%, rgba(2, 132, 199, 0.12) 100%)',
+            accentGreenText: '#38BDF8',
+            iconCircleBg: 'linear-gradient(145deg, #7DD3FC 0%, #0EA5E9 52%, #0369A1 100%)',
             iconCircleColor: '#FFFFFF',
-            inputBg: '#070A09',
-            navBg: '#070908',
+            inputBg: '#060D15',
+            navBg: 'rgba(6, 11, 18, 0.96)',
             danger: '#F87171',
             dangerBg: 'rgba(239, 68, 68, 0.14)',
-            success: '#25D366',
-            successBg: 'rgba(37, 211, 102, 0.15)',
+            success: '#38BDF8',
+            successBg: 'rgba(56, 189, 248, 0.16)',
             warning: '#FBBF24',
-            warningBg: 'rgba(245, 158, 11, 0.15)',
+            warningBg: 'rgba(245, 158, 11, 0.16)',
           }
         : {
-            bg: '#F3F7F4',
-            headerBg: '#FFFFFF',
-            card: 'linear-gradient(180deg, #FFFFFF 0%, #F7FAF8 100%)',
-            heroCard: 'linear-gradient(180deg, #1E232C 0%, #090B0F 100%)',
-            heroBorder: 'rgba(148, 163, 184, 0.55)',
-            heroShadow: '0 12px 28px rgba(15, 23, 42, 0.22)',
-            heroLabel: '#CBD5E1',
-            heroSubCard: 'rgba(255, 255, 255, 0.06)',
-            heroSubBorder: 'rgba(226, 232, 240, 0.14)',
-            heroMuted: '#94A3B8',
-            silverGradient: 'linear-gradient(180deg, #FFFFFF 0%, #CBD5E1 65%, #94A3B8 100%)',
+            bg: '#F0F7FC',
+            headerBg: 'rgba(255, 255, 255, 0.94)',
+            card: 'linear-gradient(165deg, #FFFFFF 0%, #F4FAFE 65%, #EBF5FC 100%)',
+            heroCard: 'linear-gradient(145deg, #0369A1 0%, #0284C7 50%, #0C2D48 100%)',
+            heroBorder: 'rgba(56, 189, 248, 0.65)',
+            heroShadow: '0 14px 30px rgba(2, 132, 199, 0.24)',
+            heroLabel: '#E0F2FE',
+            heroSubCard: 'rgba(6, 22, 38, 0.34)',
+            heroSubBorder: 'rgba(224, 242, 254, 0.26)',
+            heroMuted: '#BAE6FD',
+            silverGradient: 'linear-gradient(180deg, #FFFFFF 0%, #E0F2FE 65%, #BAE6FD 100%)',
             cardSolid: '#FFFFFF',
-            cardSubtle: '#EDF4EF',
-            border: 'rgba(11, 20, 16, 0.09)',
-            borderStrong: 'rgba(0, 128, 105, 0.28)',
-            textPrimary: '#0B1410',
-            textSecondary: '#3E5248',
-            textMuted: '#60756B',
-            accentGreen: '#008069',
-            accentGreenBright: '#00A884',
-            accentGreenSoft: 'rgba(0, 168, 132, 0.12)',
-            accentGreenText: '#008069',
-            iconCircleBg: 'linear-gradient(160deg, #00A884 0%, #005C4B 100%)',
+            cardSubtle: '#E6F3FB',
+            border: 'rgba(3, 105, 161, 0.12)',
+            borderStrong: 'rgba(2, 132, 199, 0.34)',
+            textPrimary: '#081826',
+            textSecondary: '#33526B',
+            textMuted: '#5C7C96',
+            accentGreen: '#0284C7',
+            accentGreenBright: '#0EA5E9',
+            accentGreenSoft: 'linear-gradient(135deg, rgba(14, 165, 233, 0.16) 0%, rgba(2, 132, 199, 0.08) 100%)',
+            accentGreenText: '#0369A1',
+            iconCircleBg: 'linear-gradient(155deg, #38BDF8 0%, #0284C7 55%, #0369A1 100%)',
             iconCircleColor: '#FFFFFF',
-            inputBg: '#F8FBF9',
-            navBg: '#FFFFFF',
+            inputBg: '#F7FBFE',
+            navBg: 'rgba(255, 255, 255, 0.96)',
             danger: '#DC2626',
             dangerBg: 'rgba(220, 38, 38, 0.1)',
-            success: '#008069',
-            successBg: 'rgba(0, 168, 132, 0.12)',
+            success: '#0284C7',
+            successBg: 'rgba(2, 132, 199, 0.12)',
             warning: '#B45309',
             warningBg: 'rgba(217, 119, 6, 0.12)',
           },
@@ -2529,7 +2613,7 @@ export default function App() {
     if (!target) return;
     const activeOwners = list.filter((u) => u.role === 'dueno' && u.active !== false);
     if (target.role === 'dueno' && target.active !== false && activeOwners.length <= 1) {
-      showToast('Debe quedar al menos un Dueño activo');
+      showToast('Debe quedar al menos un Administrador activo');
       return;
     }
     setData((prev) => ({
@@ -2547,7 +2631,7 @@ export default function App() {
     if (!target) return;
     const activeOwners = list.filter((u) => u.role === 'dueno' && u.active !== false);
     if (target.role === 'dueno' && activeOwners.length <= 1) {
-      showToast('No puedes eliminar el único Dueño');
+      showToast('No puedes eliminar el único Administrador');
       return;
     }
     setData((prev) => ({
@@ -3725,40 +3809,135 @@ export default function App() {
       { text: 'Garantia de 20 dias despues de la entrega. Gracias por confiar en Duban Taller.', bold: false, size: 9 },
     ].filter(Boolean);
 
+    // Cargar imagen del logo para incrustarla en el PDF como JPEG
+    const loadLogoJpegBytes = () =>
+      new Promise((resolve) => {
+        const candidates = [
+          (data.shopLogo || '').trim(),
+          '/logotipo%20duban.jpg',
+          '/logotipo duban.jpg',
+          '/logo-duban.png',
+          '/logo-duban.jpg',
+        ].filter((v, idx, arr) => v && arr.indexOf(v) === idx);
+
+        const tryIdx = (i) => {
+          if (i >= candidates.length) {
+            resolve(null);
+            return;
+          }
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => {
+            try {
+              const canvas = document.createElement('canvas');
+              canvas.width = 160;
+              canvas.height = 160;
+              const ctx = canvas.getContext('2d');
+              ctx.fillStyle = '#0B192C';
+              ctx.fillRect(0, 0, 160, 160);
+              ctx.drawImage(img, 0, 0, 160, 160);
+              const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+              const b64 = dataUrl.split(',')[1];
+              const binStr = atob(b64);
+              const arr = new Uint8Array(binStr.length);
+              for (let k = 0; k < binStr.length; k += 1) arr[k] = binStr.charCodeAt(k);
+              resolve({ bytes: arr, width: 160, height: 160 });
+            } catch {
+              tryIdx(i + 1);
+            }
+          };
+          img.onerror = () => tryIdx(i + 1);
+          img.src = candidates[i];
+        };
+        tryIdx(0);
+      });
+
+    const logoJpeg = await loadLogoJpegBytes();
+
     const ops = [];
-    let cursorY = 795;
-    lines.forEach((item) => {
+    if (logoJpeg) {
+      // Dibujar logo 48x48 pts arriba a la izquierda (x=42, y=768)
+      ops.push('q 48 0 0 48 42 768 cm /Im1 Do Q');
+    }
+
+    let cursorY = 798;
+    lines.forEach((item, idx) => {
       const fontTag = item.bold ? '/F2' : '/F1';
       const safe = sanitizeAscii(item.text);
-      ops.push(`BT ${fontTag} ${item.size} Tf 42 ${cursorY} Td (${safe}) Tj ET`);
+      const startX = logoJpeg && idx < 3 ? 102 : 42;
+      ops.push(`BT ${fontTag} ${item.size} Tf ${startX} ${cursorY} Td (${safe}) Tj ET`);
       cursorY -= item.size + 6;
     });
 
     const streamData = ops.join('\n');
-    const objects = [];
-    objects[1] = '<< /Type /Catalog /Pages 2 0 R >>';
-    objects[2] = '<< /Type /Pages /Kids [5 0 R] /Count 1 >>';
-    objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
-    objects[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>';
-    objects[5] =
-      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>';
-    objects[6] = `<< /Length ${streamData.length} >>\nstream\n${streamData}\nendstream`;
-
-    let pdf = '%PDF-1.4\n';
+    const encoder = new TextEncoder();
+    const chunks = [];
     const offsets = [0];
-    for (let id = 1; id < objects.length; id += 1) {
-      offsets[id] = pdf.length;
-      pdf += `${id} 0 obj\n${objects[id]}\nendobj\n`;
-    }
-    const xrefPos = pdf.length;
-    pdf += `xref\n0 ${objects.length}\n0000000000 65535 f \n`;
-    for (let id = 1; id < objects.length; id += 1) {
-      pdf += `${String(offsets[id]).padStart(10, '0')} 00000 n \n`;
-    }
-    pdf += `trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
+    let byteCursor = 0;
 
-    const bytes = new Uint8Array(pdf.length);
-    for (let i = 0; i < pdf.length; i += 1) bytes[i] = pdf.charCodeAt(i) & 0xff;
+    const pushStr = (s) => {
+      const b = encoder.encode(s);
+      chunks.push(b);
+      byteCursor += b.length;
+    };
+    const pushRaw = (u8) => {
+      chunks.push(u8);
+      byteCursor += u8.length;
+    };
+
+    pushStr('%PDF-1.4\n');
+
+    // Obj 1: Catalog
+    offsets[1] = byteCursor;
+    pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+
+    // Obj 2: Pages
+    offsets[2] = byteCursor;
+    pushStr('2 0 obj\n<< /Type /Pages /Kids [5 0 R] /Count 1 >>\nendobj\n');
+
+    // Obj 3: Helvetica
+    offsets[3] = byteCursor;
+    pushStr('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
+
+    // Obj 4: Helvetica-Bold
+    offsets[4] = byteCursor;
+    pushStr('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n');
+
+    // Obj 5: Page
+    offsets[5] = byteCursor;
+    const xObjRes = logoJpeg ? ' /XObject << /Im1 7 0 R >>' : '';
+    pushStr(
+      `5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xObjRes} >> /Contents 6 0 R >>\nendobj\n`
+    );
+
+    // Obj 6: Content stream
+    offsets[6] = byteCursor;
+    pushStr(`6 0 obj\n<< /Length ${streamData.length} >>\nstream\n${streamData}\nendstream\nendobj\n`);
+
+    // Obj 7: Logo JPEG image (if available)
+    if (logoJpeg) {
+      offsets[7] = byteCursor;
+      pushStr(
+        `7 0 obj\n<< /Type /XObject /Subtype /Image /Width ${logoJpeg.width} /Height ${logoJpeg.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logoJpeg.bytes.length} >>\nstream\n`
+      );
+      pushRaw(logoJpeg.bytes);
+      pushStr('\nendstream\nendobj\n');
+    }
+
+    const totalObjs = logoJpeg ? 8 : 7;
+    const xrefPos = byteCursor;
+    pushStr(`xref\n0 ${totalObjs}\n0000000000 65535 f \n`);
+    for (let id = 1; id < totalObjs; id += 1) {
+      pushStr(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
+    }
+    pushStr(`trailer\n<< /Size ${totalObjs} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`);
+
+    const bytes = new Uint8Array(byteCursor);
+    let pos = 0;
+    chunks.forEach((c) => {
+      bytes.set(c, pos);
+      pos += c.length;
+    });
 
     const fileName = `Factura-DubanTaller-Orden-${rep.orderNumber}.pdf`;
     const blob = new Blob([bytes], { type: 'application/pdf' });
@@ -3977,7 +4156,7 @@ export default function App() {
                 cursor: 'pointer',
               }}
             >
-              Dueño
+              Administrador
             </button>
 
             <button
@@ -4028,7 +4207,7 @@ export default function App() {
               autoComplete="username"
               autoCapitalize="none"
               autoCorrect="off"
-              placeholder={selectedRoleMode === 'dueno' ? 'Ej: dueno' : 'Ej: trabajador'}
+              placeholder={selectedRoleMode === 'dueno' ? 'Ej: dueno (Admin)' : 'Ej: trabajador'}
               value={loginUsername}
               onChange={(e) => {
                 setLoginUsername(sanitizeUsernameInput(e.target.value));
@@ -4096,7 +4275,7 @@ export default function App() {
               padding: '13px',
               borderRadius: '13px',
               border: 'none',
-              backgroundColor: theme.accentGreen,
+              background: theme.iconCircleBg,
               color: '#FFFFFF',
               fontSize: '14px',
               fontWeight: 700,
@@ -4208,7 +4387,7 @@ export default function App() {
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 95,
-            backgroundColor: theme.accentGreen,
+            background: theme.iconCircleBg,
             color: '#FFFFFF',
             padding: '10px 16px',
             borderRadius: '999px',
@@ -4308,7 +4487,7 @@ export default function App() {
               { id: 'reparaciones', label: 'Taller (Principal)', ownerOnly: false },
               { id: 'movimientos', label: 'Todos los movimientos', ownerOnly: false },
               { id: 'pedidos', label: 'Realizar pedido (Ahora / China)', ownerOnly: false },
-              { id: 'deseos', label: `Lista de deseos (${data.wishes.length})`, ownerOnly: false },
+              { id: 'deseos', label: `Lista de deseos (${data.wishes.length})`, ownerOnly: true },
               { id: 'celulares', label: 'Celulares en venta', ownerOnly: false },
               { id: 'estadisticas', label: 'Estadísticas', ownerOnly: true },
               {
@@ -4437,7 +4616,7 @@ export default function App() {
                     borderRadius: '50%',
                     backgroundColor:
                       syncStatus === 'synced'
-                        ? '#25D366'
+                        ? '#38BDF8'
                         : syncStatus === 'syncing'
                         ? '#FBBF24'
                         : '#94A3B8',
@@ -4516,9 +4695,9 @@ export default function App() {
                   style={{
                     fontSize: '11px',
                     fontWeight: 700,
-                    color: '#A7F3D0',
-                    backgroundColor: 'rgba(37, 211, 102, 0.22)',
-                    border: '1px solid rgba(37, 211, 102, 0.4)',
+                    color: '#E0F2FE',
+                    backgroundColor: 'rgba(56, 189, 248, 0.24)',
+                    border: '1px solid rgba(125, 211, 252, 0.45)',
                     padding: '4px 10px',
                     borderRadius: '999px',
                   }}
@@ -4584,7 +4763,7 @@ export default function App() {
                   padding: '14px 10px',
                   borderRadius: '16px',
                   border: `1.5px solid ${theme.accentGreenBright}`,
-                  backgroundColor: theme.accentGreenSoft,
+                  background: theme.accentGreenSoft,
                   color: theme.accentGreenText,
                   fontSize: '13px',
                   fontWeight: 700,
@@ -4602,12 +4781,12 @@ export default function App() {
                   padding: '14px 12px',
                   borderRadius: '16px',
                   border: 'none',
-                  backgroundColor: theme.accentGreen,
+                  background: theme.iconCircleBg,
                   color: '#FFFFFF',
                   fontSize: '14px',
                   fontWeight: 700,
                   cursor: 'pointer',
-                  boxShadow: '0 8px 20px rgba(0, 168, 132, 0.35)',
+                  boxShadow: '0 8px 22px rgba(2, 132, 199, 0.38)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -4742,7 +4921,7 @@ export default function App() {
                                 padding: '3px 9px',
                                 borderRadius: '8px',
                                 border: `1px solid ${theme.accentGreenBright}`,
-                                backgroundColor: theme.accentGreenSoft,
+                                background: theme.accentGreenSoft,
                                 color: theme.accentGreenText,
                                 cursor: 'pointer',
                               }}
@@ -4756,7 +4935,7 @@ export default function App() {
                                 fontWeight: 700,
                                 padding: '3px 8px',
                                 borderRadius: '8px',
-                                backgroundColor: theme.accentGreenSoft,
+                                background: theme.accentGreenSoft,
                                 color: theme.accentGreenText,
                               }}
                             >
@@ -4818,7 +4997,7 @@ export default function App() {
                               padding: '8px 10px',
                               borderRadius: '10px',
                               border: `1px solid ${theme.accentGreenBright}`,
-                              backgroundColor: theme.accentGreenSoft,
+                              background: theme.accentGreenSoft,
                               color: theme.accentGreenText,
                               fontSize: '12px',
                               fontWeight: 700,
@@ -4916,7 +5095,7 @@ export default function App() {
                       padding: '12px',
                       borderRadius: '14px',
                       border: `1.5px solid ${theme.accentGreenBright}`,
-                      backgroundColor: theme.accentGreenSoft,
+                      background: theme.accentGreenSoft,
                       color: theme.accentGreenText,
                       fontSize: '13px',
                       fontWeight: 700,
@@ -5184,7 +5363,7 @@ export default function App() {
                                 padding: '7px',
                                 borderRadius: '9px',
                                 border: `1px solid ${theme.accentGreenBright}`,
-                                backgroundColor: theme.accentGreenSoft,
+                                background: theme.accentGreenSoft,
                                 color: theme.accentGreenText,
                                 fontSize: '11px',
                                 fontWeight: 700,
@@ -5201,7 +5380,7 @@ export default function App() {
                               padding: '7px',
                               borderRadius: '9px',
                               border: `1px solid ${theme.accentGreenBright}`,
-                              backgroundColor: theme.accentGreenSoft,
+                              background: theme.accentGreenSoft,
                               color: theme.accentGreenText,
                               fontSize: '11px',
                               fontWeight: 700,
@@ -5564,7 +5743,7 @@ export default function App() {
                               padding: '9px 8px',
                               borderRadius: '10px',
                               border: `1px solid ${theme.accentGreenBright}`,
-                              backgroundColor: theme.accentGreenSoft,
+                              background: theme.accentGreenSoft,
                               color: theme.accentGreenText,
                               fontSize: '11.5px',
                               fontWeight: 700,
@@ -5967,8 +6146,8 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= PESTAÑA: LISTA DE DESEOS ================= */}
-        {activeTab === 'deseos' && (
+        {/* ================= PESTAÑA: LISTA DE DESEOS (SOLO ADMINISTRADOR) ================= */}
+        {activeTab === 'deseos' && isOwner && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
@@ -6108,7 +6287,7 @@ export default function App() {
                               fontWeight: 800,
                               padding: '2px 7px',
                               borderRadius: '999px',
-                              backgroundColor: theme.accentGreenSoft,
+                              background: theme.accentGreenSoft,
                               color: theme.accentGreenText,
                             }}
                           >
@@ -6151,7 +6330,7 @@ export default function App() {
                           padding: '7px 11px',
                           borderRadius: '10px',
                           border: `1px solid ${theme.accentGreenBright}`,
-                          backgroundColor: theme.accentGreenSoft,
+                          background: theme.accentGreenSoft,
                           color: theme.accentGreenText,
                           fontSize: '11.5px',
                           fontWeight: 700,
@@ -6184,7 +6363,7 @@ export default function App() {
                   fontWeight: 700,
                   padding: '4px 10px',
                   borderRadius: '999px',
-                  backgroundColor: theme.accentGreenSoft,
+                  background: theme.accentGreenSoft,
                   color: theme.accentGreenText,
                 }}
               >
@@ -6722,7 +6901,7 @@ export default function App() {
                         style={baseInputStyle}
                       >
                         <option value="trabajador">Trabajador</option>
-                        <option value="dueno">Dueño</option>
+                        <option value="dueno">Administrador</option>
                       </select>
                     </div>
 
@@ -6763,7 +6942,7 @@ export default function App() {
                             <div style={{ fontSize: '12.5px', fontWeight: 800 }}>
                               @{u.username}{' '}
                               <span style={{ fontSize: '11px', color: theme.accentGreenText }}>
-                                ({u.role === 'dueno' ? 'Dueño' : 'Trabajador'})
+                                ({u.role === 'dueno' ? 'Administrador' : 'Trabajador'})
                               </span>
                             </div>
                             <div style={{ fontSize: '11px', color: theme.textSecondary }}>
@@ -6788,7 +6967,7 @@ export default function App() {
                                 padding: '5px 8px',
                                 borderRadius: '8px',
                                 border: `1px solid ${theme.accentGreenBright}`,
-                                backgroundColor: theme.accentGreenSoft,
+                                background: theme.accentGreenSoft,
                                 color: theme.accentGreenText,
                                 fontSize: '10.5px',
                                 fontWeight: 700,
@@ -7008,7 +7187,7 @@ export default function App() {
                           gap: '5px',
                           padding: '5px 9px',
                           borderRadius: '999px',
-                          backgroundColor: theme.accentGreenSoft,
+                          background: theme.accentGreenSoft,
                           color: theme.accentGreenText,
                           fontSize: '11.5px',
                           fontWeight: 700,
@@ -7077,7 +7256,7 @@ export default function App() {
                           gap: '5px',
                           padding: '5px 9px',
                           borderRadius: '999px',
-                          backgroundColor: theme.accentGreenSoft,
+                          background: theme.accentGreenSoft,
                           color: theme.accentGreenText,
                           fontSize: '11.5px',
                           fontWeight: 700,
@@ -7262,7 +7441,7 @@ export default function App() {
                         padding: '9px',
                         borderRadius: '10px',
                         border: `1px solid ${theme.accentGreenBright}`,
-                        backgroundColor: theme.accentGreenSoft,
+                        background: theme.accentGreenSoft,
                         color: theme.accentGreenText,
                         fontSize: '12px',
                         fontWeight: 700,
@@ -7320,7 +7499,7 @@ export default function App() {
                             gap: '5px',
                             padding: '4px 8px',
                             borderRadius: '999px',
-                            backgroundColor: theme.accentGreenSoft,
+                            background: theme.accentGreenSoft,
                             color: theme.accentGreenText,
                             fontSize: '11px',
                             fontWeight: 700,
@@ -7367,7 +7546,7 @@ export default function App() {
                           padding: '9px 12px',
                           borderRadius: '10px',
                           border: `1.5px solid ${theme.accentGreenBright}`,
-                          backgroundColor: theme.accentGreenSoft,
+                          background: theme.accentGreenSoft,
                           color: theme.accentGreenText,
                           fontSize: '12px',
                           fontWeight: 700,
@@ -7479,7 +7658,7 @@ export default function App() {
                         padding: '10px',
                         borderRadius: '10px',
                         border: `1.5px solid ${theme.accentGreenBright}`,
-                        backgroundColor: theme.accentGreenSoft,
+                        background: theme.accentGreenSoft,
                         color: theme.accentGreenText,
                         fontSize: '12px',
                         fontWeight: 700,
@@ -7495,7 +7674,7 @@ export default function App() {
                         padding: '10px',
                         borderRadius: '10px',
                         border: `1.5px solid ${theme.accentGreenBright}`,
-                        backgroundColor: theme.accentGreenSoft,
+                        background: theme.accentGreenSoft,
                         color: theme.accentGreenText,
                         fontSize: '12px',
                         fontWeight: 700,
@@ -7702,7 +7881,7 @@ export default function App() {
                 padding: '11px',
                 borderRadius: '11px',
                 border: `1px solid ${theme.accentGreenBright}`,
-                backgroundColor: theme.accentGreenSoft,
+                background: theme.accentGreenSoft,
                 color: theme.accentGreenText,
                 fontSize: '13px',
                 fontWeight: 700,
@@ -7799,7 +7978,7 @@ export default function App() {
                   padding: '11px',
                   borderRadius: '11px',
                   border: `1px solid ${theme.accentGreenBright}`,
-                  backgroundColor: theme.accentGreenSoft,
+                  background: theme.accentGreenSoft,
                   color: theme.accentGreenText,
                   fontSize: '12px',
                   fontWeight: 700,
@@ -7914,7 +8093,7 @@ export default function App() {
                 padding: '14px',
                 borderRadius: '14px',
                 border: `1.5px solid ${theme.accentGreenBright}`,
-                backgroundColor: theme.accentGreenSoft,
+                background: theme.accentGreenSoft,
                 color: theme.accentGreenText,
                 fontSize: '15px',
                 fontWeight: 700,
@@ -8374,7 +8553,7 @@ export default function App() {
             ) : (
               <div
                 style={{
-                  backgroundColor: theme.accentGreenSoft,
+                  background: theme.accentGreenSoft,
                   border: `1px solid ${theme.borderStrong}`,
                   borderRadius: '10px',
                   padding: '8px 10px',
@@ -8515,7 +8694,7 @@ export default function App() {
                         padding: '5px 10px',
                         borderRadius: '8px',
                         border: `1px solid ${theme.accentGreenBright}`,
-                        backgroundColor: theme.accentGreenSoft,
+                        background: theme.accentGreenSoft,
                         color: theme.accentGreenText,
                         fontSize: '11px',
                         fontWeight: 700,
@@ -8627,7 +8806,7 @@ export default function App() {
                     padding: '10px',
                     borderRadius: '11px',
                     border: `1px solid ${theme.accentGreenBright}`,
-                    backgroundColor: theme.accentGreenSoft,
+                    background: theme.accentGreenSoft,
                     color: theme.accentGreenText,
                     fontSize: '12px',
                     fontWeight: 700,
@@ -8733,7 +8912,7 @@ export default function App() {
                       padding: '9px 12px',
                       borderRadius: '11px',
                       border: `1px solid ${theme.accentGreenBright}`,
-                      backgroundColor: theme.accentGreenSoft,
+                      background: theme.accentGreenSoft,
                       color: theme.accentGreenText,
                       fontSize: '12px',
                       fontWeight: 700,
@@ -8772,29 +8951,40 @@ export default function App() {
                   gap: '12px',
                 }}
               >
-                <div style={{ borderBottom: `1px solid ${theme.border}`, paddingBottom: '10px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: '18px', fontWeight: 800 }}>
-                      {data.shopName || 'Dubante de celulares'}
-                    </span>
+                <div style={{ borderBottom: `1px solid ${theme.border}`, paddingBottom: '12px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                      <BrandLogoMark logoSrc={data.shopLogo} size={46} borderRadius="12px" theme={theme} />
+                      <div>
+                        <div style={{ fontSize: '17px', fontWeight: 800, lineHeight: 1.2 }}>
+                          {data.shopName || 'Dubante de celulares'}
+                        </div>
+                        <div style={{ fontSize: '11px', color: theme.textSecondary, marginTop: '3px' }}>
+                          {formatDateTimeLabel(rep.createdAt)}
+                        </div>
+                      </div>
+                    </div>
                     <span
                       style={{
                         fontSize: '12px',
                         fontWeight: 800,
-                        padding: '4px 10px',
-                        borderRadius: '8px',
-                        backgroundColor: theme.accentGreenSoft,
+                        padding: '5px 10px',
+                        borderRadius: '9px',
+                        background: theme.accentGreenSoft,
                         color: theme.accentGreenText,
+                        flexShrink: 0,
                       }}
                     >
                       ORDEN #{rep.orderNumber}
                     </span>
                   </div>
-                  <div style={{ fontSize: '11px', color: theme.textSecondary, marginTop: '4px' }}>
-                    Fecha: {formatDateTimeLabel(rep.createdAt)}
-                    {data.shopPhone ? ` • Tel: ${data.shopPhone}` : ''}
-                    {data.shopAddress ? ` • ${data.shopAddress}` : ''}
-                  </div>
+                  {(data.shopPhone || data.shopAddress) && (
+                    <div style={{ fontSize: '11px', color: theme.textSecondary, marginTop: '7px' }}>
+                      {data.shopPhone ? `Tel: ${data.shopPhone}` : ''}
+                      {data.shopPhone && data.shopAddress ? ' • ' : ''}
+                      {data.shopAddress ? data.shopAddress : ''}
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -9418,7 +9608,7 @@ export default function App() {
                 justifyContent: 'center',
                 cursor: 'pointer',
                 transform: 'translateY(-16px)',
-                boxShadow: '0 10px 26px rgba(0, 168, 132, 0.55)',
+                boxShadow: '0 10px 26px rgba(14, 165, 233, 0.55)',
               }}
             >
               +
