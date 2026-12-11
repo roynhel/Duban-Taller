@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-const APP_VERSION = 'v1.3.7';
+const APP_VERSION = 'v1.3.8';
 const STORAGE_KEY = 'dubante_celulares_persistent_data';
 const SYNC_ROW_ID = 'duban_taller_main_state';
 const ROLE_PREF_KEY = 'duban_taller_selected_role';
@@ -655,6 +655,12 @@ const DEFAULT_DATA = {
   trayOptions: INITIAL_TRAY_OPTIONS,
   productCategories: INITIAL_PRODUCT_CATEGORIES,
   showBrandPicker: false,
+  showSupplierPicker: true,
+  waRepairTemplate: 'Hola {cliente}, te escribimos de {taller}. Tu {equipo} ({trabajo}) ya está LISTO para entregar. Orden #{orden}.{saldo_texto}',
+  waSaleTemplate: 'Hola {cliente}, gracias por tu compra en {taller}. Adjuntamos el detalle de tu {producto} por {total}.',
+  shopSocial: '@dubantaller',
+  shopEmail: '',
+  shopBankInfo: '',
   heroSlots: ['pendingBalance', 'deliveredCount'],
   deviceCatalog: INITIAL_DEVICE_CATALOG,
   partPresets: INITIAL_PART_PRESETS,
@@ -1719,6 +1725,34 @@ const buildWhatsAppLink = (rawPhone, messageText) => {
   return `https://wa.me/${normalized}?text=${encoded}`;
 };
 
+const formatCustomWhatsAppMessage = (templateStr, vars) => {
+  let out = String(templateStr || '');
+  Object.entries(vars || {}).forEach(([k, v]) => {
+    out = out.split(`{${k}}`).join(v !== undefined && v !== null ? String(v) : '');
+  });
+  return out.replace(/\s{2,}/g, ' ').trim();
+};
+
+const INVOICE_WARRANTY_NO_CASES = [
+  'Equipos golpeados, doblados o con señales de caída.',
+  'Pantalla, vidrio, tapa trasera o cámara quebrados o rayados.',
+  'Daños ocasionados por agua, humedad o cualquier otro líquido.',
+  'Manipulación, apertura o reparación realizada por terceros.',
+  'Daños causados por sobrecargas eléctricas o uso de cargadores defectuosos.',
+  'Instalación de software no autorizado que afecte el funcionamiento del equipo.',
+  'Desgaste normal por el uso (batería, pintura, botones, etc.).',
+  'Daños ocasionados por mal uso o negligencia del usuario.',
+];
+
+const INVOICE_SALE_POLICIES = [
+  'Una vez entregado el equipo, el cliente declara haberlo recibido en perfecto estado físico y de funcionamiento.',
+  'No se realizan devoluciones de dinero una vez finalizada la venta.',
+  'Los equipos usados pueden presentar leves señales estéticas de uso que no afectan su funcionamiento.',
+  'Es responsabilidad del cliente verificar el estado físico y el correcto funcionamiento del equipo antes de retirarlo del establecimiento.',
+  'Los accesorios incluidos como cargador, cable, vidrio templado, estuche u otros son considerados obsequios o complementos y no cuentan con garantía, salvo que se indique lo contrario.',
+  'El saldo pendiente deberá cancelarse en la fecha acordada entre las partes.',
+];
+
 const normalizeStoredData = (parsed) => {
   const cleanedRepairs = purgeExpiredDeliveredRepairs(
     Array.isArray(parsed?.repairs) ? parsed.repairs : []
@@ -1773,6 +1807,12 @@ const normalizeStoredData = (parsed) => {
     trayOptions: trayOpts,
     productCategories: prodCats,
     showBrandPicker: Boolean(parsed?.showBrandPicker),
+    showSupplierPicker: parsed?.showSupplierPicker !== undefined ? Boolean(parsed.showSupplierPicker) : true,
+    waRepairTemplate: parsed?.waRepairTemplate || DEFAULT_DATA.waRepairTemplate,
+    waSaleTemplate: parsed?.waSaleTemplate || DEFAULT_DATA.waSaleTemplate,
+    shopSocial: parsed?.shopSocial !== undefined ? parsed.shopSocial : DEFAULT_DATA.shopSocial,
+    shopEmail: parsed?.shopEmail || '',
+    shopBankInfo: parsed?.shopBankInfo || '',
     heroSlots: slots,
     deviceCatalog: catalog,
     partPresets:
@@ -2309,8 +2349,10 @@ export default function App() {
   const [repairToDelete, setRepairToDelete] = useState(null);
   const [extraDepositInput, setExtraDepositInput] = useState('');
 
-  // Apartado Realizar Pedido (sin abono dado; solo costo total)
+  // Apartado Realizar Pedido (Pedido fácil vs Pedido detallado + ver movimientos de pedidos)
   const [ordersSubTab, setOrdersSubTab] = useState('ahora');
+  const [orderEntryMode, setOrderEntryMode] = useState('facil');
+  const [showOrdersMovementsModal, setShowOrdersMovementsModal] = useState(false);
   const [orderItemName, setOrderItemName] = useState('');
   const [orderClientRef, setOrderClientRef] = useState('');
   const [orderSupplier, setOrderSupplier] = useState('');
@@ -2345,10 +2387,13 @@ export default function App() {
   const [wishFormError, setWishFormError] = useState('');
   const [wishToDelete, setWishToDelete] = useState(null);
 
-  // Productos / Celulares en venta + detalle, edición y factura de ventas
+  // Productos en venta (Modo sencillo vs detallado + venta con cédula, WhatsApp y factura Juan Asoya)
+  const [productEntryMode, setProductEntryMode] = useState('sencillo');
   const [productCategoryInput, setProductCategoryInput] = useState('Celular');
   const [phoneModelInput, setPhoneModelInput] = useState('');
   const [phoneSpecsInput, setPhoneSpecsInput] = useState('');
+  const [phoneImeiInput, setPhoneImeiInput] = useState('');
+  const [phoneColorInput, setPhoneColorInput] = useState('');
   const [phoneCostInput, setPhoneCostInput] = useState('');
   const [phoneSalePriceInput, setPhoneSalePriceInput] = useState('');
   const [phoneNotesInput, setPhoneNotesInput] = useState('');
@@ -2356,6 +2401,10 @@ export default function App() {
   const [phoneFilter, setPhoneFilter] = useState('disponible');
   const [phoneToSell, setPhoneToSell] = useState(null);
   const [sellBuyerName, setSellBuyerName] = useState('');
+  const [sellBuyerCedula, setSellBuyerCedula] = useState('');
+  const [sellBuyerPhone, setSellBuyerPhone] = useState('');
+  const [sellPaymentMethod, setSellPaymentMethod] = useState('Pago en efectivo');
+  const [sellWarrantyMonths, setSellWarrantyMonths] = useState('1');
   const [sellFinalPrice, setSellFinalPrice] = useState('');
   const [phoneToDelete, setPhoneToDelete] = useState(null);
   const [selectedSaleDetail, setSelectedSaleDetail] = useState(null);
@@ -2363,12 +2412,16 @@ export default function App() {
   const [editSaleModel, setEditSaleModel] = useState('');
   const [editSaleCategory, setEditSaleCategory] = useState('Celular');
   const [editSaleSpecs, setEditSaleSpecs] = useState('');
+  const [editSaleImei, setEditSaleImei] = useState('');
   const [editSaleBuyer, setEditSaleBuyer] = useState('');
+  const [editSaleBuyerCedula, setEditSaleBuyerCedula] = useState('');
   const [editSaleBuyerPhone, setEditSaleBuyerPhone] = useState('');
+  const [editSalePaymentMethod, setEditSalePaymentMethod] = useState('Pago en efectivo');
   const [editSalePrice, setEditSalePrice] = useState('');
   const [saleToDelete, setSaleToDelete] = useState(null);
   const [invoiceSale, setInvoiceSale] = useState(null);
   const [cfgNewProductCat, setCfgNewProductCat] = useState('');
+  const [repClientCedula, setRepClientCedula] = useState('');
 
   // Estadísticas (solo dueño)
   const [statsPeriod, setStatsPeriod] = useState('hoy');
@@ -3065,23 +3118,7 @@ export default function App() {
       });
     });
 
-    data.orders.forEach((ord) => {
-      const cost = Number(ord.totalCost) || 0;
-      items.push({
-        uid: `ord-${ord.id}`,
-        kind: 'pedido',
-        title: `Pedido: ${ord.itemName}`,
-        subtitle:
-          isOwner && ord.supplier ? `Proveedor: ${ord.supplier}` : 'Pedido de repuesto / equipo',
-        amount: cost,
-        total: cost,
-        pending: 0,
-        status: ord.status,
-        isDelivered: ord.status === 'recibido',
-        date: ord.createdAt,
-        rawOrder: ord,
-      });
-    });
+    // Los movimientos de pedidos se muestran exclusivamente en el apartado Pedidos
 
     return items.sort((a, b) => {
       if (a.isDelivered !== b.isDelivered) {
@@ -3257,6 +3294,7 @@ export default function App() {
     const firstTray = (data.trayOptions && data.trayOptions[0]?.id) || 'con_bandeja';
     setEditingRepairId(null);
     setRepClientName('');
+    setRepClientCedula('');
     setRepClientPhone('');
     setRepClientAddress('');
     setRepDeviceModel('');
@@ -3278,6 +3316,7 @@ export default function App() {
     const firstTray = (data.trayOptions && data.trayOptions[0]?.id) || 'con_bandeja';
     setEditingRepairId(rep.id);
     setRepClientName(rep.clientName || '');
+    setRepClientCedula(rep.clientCedula || '');
     setRepClientPhone(rep.clientPhone || '');
     setRepClientAddress(rep.clientAddress || '');
     setRepDeviceModel(rep.deviceModel || '');
@@ -3365,6 +3404,7 @@ export default function App() {
           return {
             ...r,
             clientName: repClientName.trim(),
+            clientCedula: repClientCedula.trim(),
             clientPhone: repClientPhone.trim(),
             clientAddress: repClientAddress.trim(),
             deviceModel: repDeviceModel.trim(),
@@ -3396,6 +3436,7 @@ export default function App() {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         orderNumber: orderNum,
         clientName: repClientName.trim(),
+        clientCedula: repClientCedula.trim(),
         clientPhone: repClientPhone.trim(),
         clientAddress: repClientAddress.trim(),
         deviceModel: repDeviceModel.trim(),
@@ -3513,7 +3554,11 @@ export default function App() {
   };
 
   // --- Apartado Realizar Pedido (crear o editar sin mostrar proveedor al trabajador) ---
+  const orderFormRef = useRef(null);
+
   const startEditPurchaseOrder = (ord) => {
+    setOrdersSubTab('ahora');
+    setOrderEntryMode('detallado');
     setEditingOrderId(ord.id);
     setOrderItemName(ord.itemName || '');
     setOrderClientRef(ord.clientRef || '');
@@ -3523,6 +3568,11 @@ export default function App() {
     setOrderNotes(ord.notes || '');
     setOrderFormError('');
     setSelectedOrderDetail(null);
+    setTimeout(() => {
+      if (orderFormRef.current && orderFormRef.current.scrollIntoView) {
+        orderFormRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 80);
   };
 
   const cancelEditPurchaseOrder = () => {
@@ -3634,7 +3684,7 @@ export default function App() {
         const noteExtra = o.notes ? ` (${o.notes})` : '';
         return `- ${qtyPrefix}${o.itemName}${noteExtra}`;
       })
-      .join('\n');
+      .join('\n\n');
 
     if (mergeIntoSingleCard) {
       const mergedTitle = selectedList
@@ -3815,7 +3865,7 @@ export default function App() {
       return;
     }
 
-    const costPrice = parseMoneyInput(phoneCostInput);
+    const costPrice = isOwner ? parseMoneyInput(phoneCostInput) : 0;
     const chosenCat = (productCategoryInput || 'Celular').trim();
 
     const newPhone = {
@@ -3823,6 +3873,8 @@ export default function App() {
       category: chosenCat,
       model: phoneModelInput.trim(),
       specs: phoneSpecsInput.trim(),
+      imei: phoneImeiInput.trim(),
+      color: phoneColorInput.trim(),
       costPrice,
       salePrice,
       notes: phoneNotesInput.trim(),
@@ -3841,6 +3893,8 @@ export default function App() {
 
     setPhoneModelInput('');
     setPhoneSpecsInput('');
+    setPhoneImeiInput('');
+    setPhoneColorInput('');
     setPhoneCostInput('');
     setPhoneSalePriceInput('');
     setPhoneNotesInput('');
@@ -3850,6 +3904,10 @@ export default function App() {
   const openSellPhoneModal = (phone) => {
     setPhoneToSell(phone);
     setSellBuyerName('');
+    setSellBuyerCedula('');
+    setSellBuyerPhone('');
+    setSellPaymentMethod('Pago en efectivo');
+    setSellWarrantyMonths('1');
     setSellFinalPrice(Number(phone.salePrice || 0).toLocaleString('es-CO'));
   };
 
@@ -3860,6 +3918,10 @@ export default function App() {
     const finalPrice = parseMoneyInput(sellFinalPrice) || Number(phoneToSell.salePrice) || 0;
     const nowIso = new Date().toISOString();
     const buyer = sellBuyerName.trim();
+    const buyerCedula = sellBuyerCedula.trim();
+    const buyerPhone = sellBuyerPhone.trim();
+    const paymentMethod = sellPaymentMethod.trim() || 'Pago en efectivo';
+    const warrantyMonths = sellWarrantyMonths.trim() || '1';
     const saleOrderNum = data.nextOrderNumber || 1001;
 
     const saleRecord = {
@@ -3869,10 +3931,16 @@ export default function App() {
       category: phoneToSell.category || 'Celular',
       model: phoneToSell.model,
       specs: phoneToSell.specs || '',
+      imei: phoneToSell.imei || '',
+      color: phoneToSell.color || '',
       notes: phoneToSell.notes || '',
       salePrice: finalPrice,
       costPrice: Number(phoneToSell.costPrice) || 0,
       buyerName: buyer,
+      buyerCedula,
+      buyerPhone,
+      paymentMethod,
+      warrantyMonths,
       soldAt: nowIso,
       soldBy: actorLabel,
       createdBy: actorLabel,
@@ -3890,6 +3958,10 @@ export default function App() {
               status: 'vendido',
               salePrice: finalPrice,
               buyerName: buyer,
+              buyerCedula,
+              buyerPhone,
+              paymentMethod,
+              warrantyMonths,
               soldAt: nowIso,
               soldBy: actorLabel,
               soldByUsername: sessionUser?.username || '',
@@ -3908,8 +3980,11 @@ export default function App() {
     setEditSaleCategory(sale.category || 'Celular');
     setEditSaleModel(sale.model || '');
     setEditSaleSpecs(sale.specs || '');
+    setEditSaleImei(sale.imei || '');
     setEditSaleBuyer(sale.buyerName || '');
+    setEditSaleBuyerCedula(sale.buyerCedula || '');
     setEditSaleBuyerPhone(sale.buyerPhone || '');
+    setEditSalePaymentMethod(sale.paymentMethod || 'Pago en efectivo');
     setEditSalePrice(Number(sale.salePrice || 0).toLocaleString('es-CO'));
     setSelectedSaleDetail(null);
   };
@@ -3932,8 +4007,11 @@ export default function App() {
               category: editSaleCategory || s.category || 'Celular',
               model: editSaleModel.trim(),
               specs: editSaleSpecs.trim(),
+              imei: editSaleImei.trim(),
               buyerName: editSaleBuyer.trim(),
+              buyerCedula: editSaleBuyerCedula.trim(),
               buyerPhone: editSaleBuyerPhone.trim(),
+              paymentMethod: editSalePaymentMethod.trim() || 'Pago en efectivo',
               salePrice: updatedPrice,
               updatedBy: actorLabel,
             }
@@ -3947,7 +4025,10 @@ export default function App() {
                   category: editSaleCategory || p.category || 'Celular',
                   model: editSaleModel.trim(),
                   specs: editSaleSpecs.trim(),
+                  imei: editSaleImei.trim(),
                   buyerName: editSaleBuyer.trim(),
+                  buyerCedula: editSaleBuyerCedula.trim(),
+                  buyerPhone: editSaleBuyerPhone.trim(),
                   salePrice: updatedPrice,
                 }
               : p
@@ -3987,9 +4068,23 @@ export default function App() {
     showToast('Producto eliminado del inventario');
   };
 
-  // --- Descargar PDF tipo Factura ---
-  const handleDownloadInvoicePDF = async (rep) => {
-    if (!rep) return;
+  // --- Motor PDF estilo Juan Asoya (Encabezado geométrico oscuro + Tabla + Políticas completas de Garantía y Venta) ---
+  const generateStyledInvoicePDF = async ({
+    docTitle,
+    docNumberLabel,
+    dateLabel,
+    clientName,
+    clientCedula,
+    clientPhone,
+    clientAddress,
+    rows,
+    totalPaid,
+    balancePending,
+    paymentMethodLabel,
+    warrantyMonthsLabel,
+    includeSalePolicies,
+    fileName,
+  }) => {
     const sanitizeAscii = (str) =>
       String(str || '')
         .normalize('NFD')
@@ -3999,55 +4094,24 @@ export default function App() {
         .replace(/\(/g, '\\(')
         .replace(/\)/g, '\\)');
 
-    const trayObj = (data.trayOptions || INITIAL_TRAY_OPTIONS).find(
-      (t) => t.id === rep.trayStatus
-    );
-    const total = Number(rep.totalPrice) || 0;
-    const paid = Number(rep.deposit) || 0;
-    const balance = Math.max(0, total - paid);
-    const seq = rep.patternSequence || rep.patternPoints;
-    const lockText =
-      (rep.lockType === 'patron' || rep.passwordType === 'pattern') && Array.isArray(seq) && seq.length > 0
-        ? `Patron puntos: ${seq.join(' -> ')}`
-        : rep.password || 'Sin clave';
+    const wrapTextLines = (text, maxChars = 88) => {
+      const words = sanitizeAscii(text).split(/\s+/).filter(Boolean);
+      const out = [];
+      let cur = '';
+      words.forEach((w) => {
+        if (!cur) {
+          cur = w;
+        } else if (cur.length + 1 + w.length <= maxChars) {
+          cur += ` ${w}`;
+        } else {
+          out.push(cur);
+          cur = w;
+        }
+      });
+      if (cur) out.push(cur);
+      return out;
+    };
 
-    const lines = [
-      { text: `${data.shopName || 'DUBANTE DE CELULARES'} - COMPROBANTE DE SERVICIO`, bold: true, size: 14 },
-      {
-        text: `Orden #${rep.orderNumber} | Fecha: ${formatDateTimeLabel(rep.createdAt)}`,
-        bold: false,
-        size: 9.5,
-      },
-      data.shopPhone || data.shopAddress
-        ? {
-            text: `${data.shopPhone ? `Tel: ${data.shopPhone}  ` : ''}${data.shopAddress ? `Dir: ${data.shopAddress}` : ''}`,
-            bold: false,
-            size: 9,
-          }
-        : null,
-      { text: '--------------------------------------------------------------------------', bold: false, size: 9 },
-      { text: 'DATOS DEL CLIENTE', bold: true, size: 11 },
-      { text: `Cliente: ${rep.clientName}`, bold: false, size: 10 },
-      rep.clientPhone ? { text: `Telefono: ${rep.clientPhone}`, bold: false, size: 10 } : null,
-      rep.clientAddress ? { text: `Direccion: ${rep.clientAddress}`, bold: false, size: 10 } : null,
-      { text: ' ', bold: false, size: 7 },
-      { text: 'DETALLE DEL EQUIPO Y REPARACION', bold: true, size: 11 },
-      { text: `Celular / Modelo: ${rep.deviceModel}`, bold: false, size: 10 },
-      { text: `Arreglo a realizar: ${rep.workDescription}`, bold: true, size: 10 },
-      rep.receivedState ? { text: `Como se recibe: ${rep.receivedState}`, bold: false, size: 10 } : null,
-      { text: `Bandeja / Accesorios: ${trayObj ? trayObj.label : 'Con bandeja SIM'}`, bold: false, size: 10 },
-      { text: `Contrasena / Patron: ${lockText}`, bold: false, size: 10 },
-      rep.notes ? { text: `Notas: ${rep.notes}`, bold: false, size: 9.5 } : null,
-      { text: ' ', bold: false, size: 8 },
-      { text: 'RESUMEN DE VALORES (COP)', bold: true, size: 11 },
-      { text: `Valor total del servicio: ${formatMoney(total)}`, bold: true, size: 10.5 },
-      { text: `Total abonado: ${formatMoney(paid)}`, bold: false, size: 10.5 },
-      { text: `SALDO PENDIENTE: ${formatMoney(balance)}`, bold: true, size: 12 },
-      { text: ' ', bold: false, size: 10 },
-      { text: 'Garantia de 20 dias despues de la entrega. Gracias por confiar en Duban Taller.', bold: false, size: 9 },
-    ].filter(Boolean);
-
-    // Cargar imagen del logo para incrustarla en el PDF como JPEG
     const loadLogoJpegBytes = () =>
       new Promise((resolve) => {
         const candidates = [
@@ -4071,7 +4135,7 @@ export default function App() {
               canvas.width = 160;
               canvas.height = 160;
               const ctx = canvas.getContext('2d');
-              ctx.fillStyle = '#0B192C';
+              ctx.fillStyle = '#0D131A';
               ctx.fillRect(0, 0, 160, 160);
               ctx.drawImage(img, 0, 0, 160, 160);
               const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
@@ -4091,21 +4155,133 @@ export default function App() {
       });
 
     const logoJpeg = await loadLogoJpegBytes();
-
     const ops = [];
-    if (logoJpeg) {
-      // Dibujar logo 48x48 pts arriba a la izquierda (x=42, y=768)
-      ops.push('q 48 0 0 48 42 768 cm /Im1 Do Q');
+
+    // 1. Encabezado oscuro estilo Juan Asoya (y: 726..842)
+    ops.push('0.06 0.09 0.13 rg 0 726 595 116 re f');
+    // Líneas geométricas diagonales sutiles
+    ops.push('0.18 0.25 0.33 RG 0.6 w');
+    for (let lx = -40; lx <= 260; lx += 16) {
+      ops.push(`${lx} 842 m ${lx + 110} 726 l S`);
+    }
+    for (let rx = 380; rx <= 640; rx += 18) {
+      ops.push(`${rx} 726 m ${rx - 95} 842 l S`);
     }
 
-    let cursorY = 798;
-    lines.forEach((item, idx) => {
-      const fontTag = item.bold ? '/F2' : '/F1';
-      const safe = sanitizeAscii(item.text);
-      const startX = logoJpeg && idx < 3 ? 102 : 42;
-      ops.push(`BT ${fontTag} ${item.size} Tf ${startX} ${cursorY} Td (${safe}) Tj ET`);
-      cursorY -= item.size + 6;
+    if (logoJpeg) {
+      ops.push('q 46 0 0 46 38 776 cm /Im1 Do Q');
+    }
+
+    const shopTitle = sanitizeAscii((data.shopName || 'DUBAN TALLER').toUpperCase());
+    ops.push(`1 1 1 rg BT /F2 11 Tf 38 756 Td (${shopTitle}) Tj ET`);
+    ops.push('0.75 0.84 0.92 rg BT /F1 7.8 Tf 38 742 Td (Venta, Reparacion y Mantenimiento de Dispositivos Electronicos) Tj ET');
+
+    // Título FACTURA grande a la derecha
+    ops.push(`1 1 1 rg BT /F2 26 Tf 375 796 Td (${sanitizeAscii(docTitle)}) Tj ET`);
+    ops.push(`0.85 0.92 0.98 rg BT /F2 9 Tf 375 776 Td (${sanitizeAscii(docNumberLabel)}) Tj ET`);
+    ops.push(`0.75 0.84 0.92 rg BT /F1 8.5 Tf 375 762 Td (Fecha: ${sanitizeAscii(dateLabel)}) Tj ET`);
+    if (data.shopPhone || data.shopAddress) {
+      const contactLine = `${data.shopAddress ? data.shopAddress : ''}${data.shopPhone ? ` | Tel: ${data.shopPhone}` : ''}`;
+      ops.push(`0.75 0.84 0.92 rg BT /F1 7.8 Tf 375 748 Td (${sanitizeAscii(contactLine.slice(0, 48))}) Tj ET`);
+    }
+
+    // 2. Información del cliente
+    let y = 702;
+    ops.push('0.06 0.09 0.13 rg BT /F2 10.5 Tf 38 702 Td (INFORMACION DEL CLIENTE) Tj ET');
+    y -= 16;
+    ops.push(`0.1 0.14 0.18 rg BT /F2 9 Tf 38 ${y} Td (NOMBRE:) Tj /F1 9 Tf 105 ${y} Td (${sanitizeAscii(clientName || 'Cliente mostrador')}) Tj ET`);
+    if (clientCedula) {
+      ops.push(`BT /F2 9 Tf 350 ${y} Td (CEDULA:) Tj /F1 9 Tf 402 ${y} Td (${sanitizeAscii(clientCedula)}) Tj ET`);
+    }
+    y -= 14;
+    if (clientPhone) {
+      ops.push(`BT /F2 9 Tf 38 ${y} Td (NUMERO:) Tj /F1 9 Tf 105 ${y} Td (${sanitizeAscii(clientPhone)}) Tj ET`);
+    }
+    if (clientAddress) {
+      ops.push(`BT /F2 9 Tf 260 ${y} Td (DIRECCION:) Tj /F1 9 Tf 322 ${y} Td (${sanitizeAscii(clientAddress.slice(0, 42))}) Tj ET`);
+    }
+    if (clientPhone || clientAddress) y -= 16;
+    else y -= 4;
+
+    // 3. Tabla estilo Juan Asoya (DESCRIPCION | DETALLE / IMEI | CANT. | VALOR)
+    ops.push(`0.06 0.09 0.13 rg 38 ${y - 6} 519 20 re f`);
+    ops.push(`1 1 1 rg BT /F2 8.5 Tf 46 ${y} Td (DESCRIPCION) Tj 285 ${y} Td (DETALLE / IMEI) Tj 425 ${y} Td (CANT.) Tj 475 ${y} Td (TOTAL) Tj ET`);
+    y -= 22;
+
+    rows.forEach((r) => {
+      const descSafe = sanitizeAscii(r.description || '').slice(0, 44);
+      const detSafe = sanitizeAscii(r.detail || '-').slice(0, 24);
+      const qtySafe = sanitizeAscii(String(r.qty || '1'));
+      const valSafe = sanitizeAscii(r.totalText || '');
+      ops.push(`0.08 0.11 0.15 rg BT /F1 8.8 Tf 46 ${y} Td (${descSafe}) Tj 285 ${y} Td (${detSafe}) Tj 432 ${y} Td (${qtySafe}) Tj 475 ${y} Td (${valSafe}) Tj ET`);
+      ops.push(`0.82 0.86 0.90 RG 0.5 w 38 ${y - 6} m 557 ${y - 6} l S`);
+      y -= 18;
     });
+
+    // Totales y barra negra TOTAL
+    y -= 4;
+    if (paymentMethodLabel) {
+      ops.push(`0.15 0.2 0.25 rg BT /F1 8.5 Tf 38 ${y} Td (Forma de pago: ${sanitizeAscii(paymentMethodLabel)}) Tj ET`);
+    }
+    ops.push(`0.1 0.14 0.18 rg BT /F2 9 Tf 375 ${y} Td (Abonado / Pagado:) Tj /F1 9 Tf 475 ${y} Td (${sanitizeAscii(formatMoney(totalPaid))}) Tj ET`);
+    y -= 18;
+
+    ops.push(`0.06 0.09 0.13 rg 365 ${y - 5} 192 20 re f`);
+    const finalLabel = balancePending > 0 ? 'SALDO PENDIENTE' : 'TOTAL PAGADO';
+    const finalVal = balancePending > 0 ? formatMoney(balancePending) : formatMoney(totalPaid);
+    ops.push(`1 1 1 rg BT /F2 9.5 Tf 375 ${y + 1} Td (${finalLabel}) Tj 475 ${y + 1} Td (${sanitizeAscii(finalVal)}) Tj ET`);
+    y -= 24;
+
+    // 4. Condiciones de Garantía y Políticas de Venta
+    ops.push(`0.06 0.09 0.13 rg BT /F2 9.2 Tf 38 ${y} Td (CONDICIONES DE GARANTIA) Tj ET`);
+    y -= 12;
+    const warrantyIntro = warrantyMonthsLabel
+      ? `El equipo cuenta con una garantia de (${warrantyMonthsLabel}) mes(es) a partir de la fecha de entrega. La garantia cubre unicamente fallas de funcionamiento atribuibles al equipo o defectos de fabrica.`
+      : 'El servicio cuenta con garantia de 20 dias despues de la entrega unicamente sobre el trabajo realizado o defectos de fabrica del repuesto instalado.';
+    wrapTextLines(warrantyIntro, 96).forEach((ln) => {
+      ops.push(`0.15 0.2 0.25 rg BT /F1 7.6 Tf 38 ${y} Td (${ln}) Tj ET`);
+      y -= 10;
+    });
+
+    y -= 2;
+    ops.push(`0.06 0.09 0.13 rg BT /F2 7.8 Tf 38 ${y} Td (La garantia NO aplica en los siguientes casos:) Tj ET`);
+    y -= 10;
+    INVOICE_WARRANTY_NO_CASES.forEach((item) => {
+      wrapTextLines(`* ${item}`, 98).forEach((ln) => {
+        ops.push(`0.18 0.22 0.27 rg BT /F1 7.2 Tf 42 ${y} Td (${ln}) Tj ET`);
+        y -= 9.2;
+      });
+    });
+
+    if (includeSalePolicies) {
+      y -= 4;
+      ops.push(`0.06 0.09 0.13 rg BT /F2 8.2 Tf 38 ${y} Td (POLITICAS DE VENTA) Tj ET`);
+      y -= 10;
+      INVOICE_SALE_POLICIES.forEach((pol) => {
+        wrapTextLines(`* ${pol}`, 98).forEach((ln) => {
+          ops.push(`0.18 0.22 0.27 rg BT /F1 7.2 Tf 42 ${y} Td (${ln}) Tj ET`);
+          y -= 9.2;
+        });
+      });
+    }
+
+    // 5. Declaración y bloque inferior estilo Juan Asoya (Contacto / Pago / Firma)
+    y -= 5;
+    ops.push(`0.06 0.09 0.13 rg BT /F2 8 Tf 38 ${y} Td (DECLARACION:) Tj /F1 7.3 Tf 108 ${y} Td (Con mi firma certifico que recibi el equipo en buen estado y acepto las condiciones establecidas.) Tj ET`);
+
+    const footerY = Math.max(54, y - 34);
+    ops.push(`0.06 0.09 0.13 rg BT /F2 8.5 Tf 38 ${footerY + 14} Td (CONTACTO) Tj 225 ${footerY + 14} Td (INFORMACION DE PAGO) Tj 435 ${footerY + 14} Td (FIRMA CLIENTE / TALLER) Tj ET`);
+    const socialTxt = sanitizeAscii(data.shopSocial || data.shopPhone || 'Duban Taller');
+    const bankTxt = sanitizeAscii(data.shopBankInfo || 'Efectivo / Transferencia');
+    ops.push(`0.18 0.22 0.27 rg BT /F1 7.6 Tf 38 ${footerY + 2} Td (${socialTxt.slice(0, 32)}) Tj 225 ${footerY + 2} Td (${bankTxt.slice(0, 34)}) Tj ET`);
+    ops.push(`0.2 0.25 0.3 RG 0.8 w 430 ${footerY} m 555 ${footerY} l S`);
+
+    // Franja geométrica inferior estilo Juan Asoya
+    ops.push('0.06 0.09 0.13 rg 0 0 595 26 re f');
+    ops.push('0.2 0.28 0.36 RG 0.6 w');
+    for (let bx = 0; bx <= 595; bx += 18) {
+      ops.push(`${bx} 0 m ${bx + 26} 26 l S`);
+    }
 
     const streamData = ops.join('\n');
     const encoder = new TextEncoder();
@@ -4124,35 +4300,21 @@ export default function App() {
     };
 
     pushStr('%PDF-1.4\n');
-
-    // Obj 1: Catalog
     offsets[1] = byteCursor;
     pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
-
-    // Obj 2: Pages
     offsets[2] = byteCursor;
     pushStr('2 0 obj\n<< /Type /Pages /Kids [5 0 R] /Count 1 >>\nendobj\n');
-
-    // Obj 3: Helvetica
     offsets[3] = byteCursor;
     pushStr('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
-
-    // Obj 4: Helvetica-Bold
     offsets[4] = byteCursor;
     pushStr('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n');
-
-    // Obj 5: Page
     offsets[5] = byteCursor;
     const xObjRes = logoJpeg ? ' /XObject << /Im1 7 0 R >>' : '';
     pushStr(
       `5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xObjRes} >> /Contents 6 0 R >>\nendobj\n`
     );
-
-    // Obj 6: Content stream
     offsets[6] = byteCursor;
     pushStr(`6 0 obj\n<< /Length ${streamData.length} >>\nstream\n${streamData}\nendstream\nendobj\n`);
-
-    // Obj 7: Logo JPEG image (if available)
     if (logoJpeg) {
       offsets[7] = byteCursor;
       pushStr(
@@ -4177,9 +4339,7 @@ export default function App() {
       pos += c.length;
     });
 
-    const fileName = `Factura-DubanTaller-Orden-${rep.orderNumber}.pdf`;
     const blob = new Blob([bytes], { type: 'application/pdf' });
-
     try {
       const file = new File([blob], fileName, { type: 'application/pdf' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -4200,187 +4360,78 @@ export default function App() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  // --- Descargar PDF tipo Factura para Reparación ---
+  const handleDownloadInvoicePDF = async (rep) => {
+    if (!rep) return;
+    const trayObj = (data.trayOptions || INITIAL_TRAY_OPTIONS).find(
+      (t) => t.id === rep.trayStatus
+    );
+    const total = Number(rep.totalPrice) || 0;
+    const paid = Number(rep.deposit) || 0;
+    const balance = Math.max(0, total - paid);
+
+    await generateStyledInvoicePDF({
+      docTitle: 'FACTURA',
+      docNumberLabel: `Orden N° ${String(rep.orderNumber).padStart(6, '0')}`,
+      dateLabel: formatDateTimeLabel(rep.createdAt),
+      clientName: rep.clientName,
+      clientCedula: rep.clientCedula || '',
+      clientPhone: rep.clientPhone || '',
+      clientAddress: rep.clientAddress || '',
+      rows: [
+        {
+          description: `${rep.deviceModel} - ${rep.workDescription}`,
+          detail: trayObj ? trayObj.label : 'Con bandeja',
+          qty: '1',
+          totalText: formatMoney(total),
+        },
+        rep.receivedState
+          ? {
+              description: `Estado recibido: ${rep.receivedState}`,
+              detail: rep.notes || '-',
+              qty: '-',
+              totalText: '-',
+            }
+          : null,
+      ].filter(Boolean),
+      totalPaid: paid,
+      balancePending: balance,
+      paymentMethodLabel: balance > 0 ? 'Abono parcial / Saldo pendiente' : 'Cancelado en su totalidad',
+      warrantyMonthsLabel: '',
+      includeSalePolicies: false,
+      fileName: `Factura-DubanTaller-Orden-${rep.orderNumber}.pdf`,
+    });
+  };
+
   // --- Descargar PDF tipo Factura para Venta de Producto ---
   const handleDownloadSaleInvoicePDF = async (sale) => {
     if (!sale) return;
-    const sanitizeAscii = (str) =>
-      String(str || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^\x20-\x7E]/g, ' ')
-        .replace(/\\/g, '\\\\')
-        .replace(/\(/g, '\\(')
-        .replace(/\)/g, '\\)');
-
     const priceVal = Number(sale.salePrice) || 0;
     const docNum = sale.orderNumber || String(sale.id || '').slice(-4);
 
-    const lines = [
-      { text: `${data.shopName || 'DUBANTE DE CELULARES'} - FACTURA DE VENTA`, bold: true, size: 14 },
-      {
-        text: `Comprobante #${docNum} | Fecha: ${formatDateTimeLabel(sale.soldAt)}`,
-        bold: false,
-        size: 9.5,
-      },
-      data.shopPhone || data.shopAddress
-        ? {
-            text: `${data.shopPhone ? `Tel: ${data.shopPhone}  ` : ''}${data.shopAddress ? `Dir: ${data.shopAddress}` : ''}`,
-            bold: false,
-            size: 9,
-          }
-        : null,
-      { text: '--------------------------------------------------------------------------', bold: false, size: 9 },
-      { text: 'DATOS DEL COMPRADOR', bold: true, size: 11 },
-      { text: `Cliente / Comprador: ${sale.buyerName || 'Cliente mostrador'}`, bold: false, size: 10 },
-      sale.buyerPhone ? { text: `Telefono: ${sale.buyerPhone}`, bold: false, size: 10 } : null,
-      { text: ' ', bold: false, size: 7 },
-      { text: 'DETALLE DEL PRODUCTO VENDIDO', bold: true, size: 11 },
-      { text: `Tipo de producto: ${sale.category || 'Producto'}`, bold: false, size: 10 },
-      { text: `Producto / Modelo: ${sale.model}`, bold: true, size: 10.5 },
-      sale.specs ? { text: `Especificaciones / Estado: ${sale.specs}`, bold: false, size: 10 } : null,
-      sale.notes ? { text: `Notas: ${sale.notes}`, bold: false, size: 9.5 } : null,
-      { text: ' ', bold: false, size: 8 },
-      { text: 'RESUMEN DE PAGO (COP)', bold: true, size: 11 },
-      { text: `TOTAL PAGADO: ${formatMoney(priceVal)}`, bold: true, size: 12.5 },
-      { text: 'Estado: PAGADO EN SU TOTALIDAD', bold: false, size: 10 },
-      { text: ' ', bold: false, size: 10 },
-      { text: 'Gracias por su compra en Duban Taller.', bold: false, size: 9 },
-    ].filter(Boolean);
-
-    const loadLogoJpegBytes = () =>
-      new Promise((resolve) => {
-        const candidates = [
-          (data.shopLogo || '').trim(),
-          '/logotipo%20duban.jpg',
-          '/logotipo duban.jpg',
-          '/logo-duban.png',
-          '/logo-duban.jpg',
-        ].filter((v, idx, arr) => v && arr.indexOf(v) === idx);
-
-        const tryIdx = (i) => {
-          if (i >= candidates.length) {
-            resolve(null);
-            return;
-          }
-          const img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.onload = () => {
-            try {
-              const canvas = document.createElement('canvas');
-              canvas.width = 160;
-              canvas.height = 160;
-              const ctx = canvas.getContext('2d');
-              ctx.fillStyle = '#0B192C';
-              ctx.fillRect(0, 0, 160, 160);
-              ctx.drawImage(img, 0, 0, 160, 160);
-              const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-              const b64 = dataUrl.split(',')[1];
-              const binStr = atob(b64);
-              const arr = new Uint8Array(binStr.length);
-              for (let k = 0; k < binStr.length; k += 1) arr[k] = binStr.charCodeAt(k);
-              resolve({ bytes: arr, width: 160, height: 160 });
-            } catch {
-              tryIdx(i + 1);
-            }
-          };
-          img.onerror = () => tryIdx(i + 1);
-          img.src = candidates[i];
-        };
-        tryIdx(0);
-      });
-
-    const logoJpeg = await loadLogoJpegBytes();
-    const ops = [];
-    if (logoJpeg) {
-      ops.push('q 48 0 0 48 42 768 cm /Im1 Do Q');
-    }
-
-    let cursorY = 798;
-    lines.forEach((item, idx) => {
-      const fontTag = item.bold ? '/F2' : '/F1';
-      const safe = sanitizeAscii(item.text);
-      const startX = logoJpeg && idx < 3 ? 102 : 42;
-      ops.push(`BT ${fontTag} ${item.size} Tf ${startX} ${cursorY} Td (${safe}) Tj ET`);
-      cursorY -= item.size + 6;
+    await generateStyledInvoicePDF({
+      docTitle: 'FACTURA',
+      docNumberLabel: `Factura N° ${String(docNum).padStart(6, '0')}`,
+      dateLabel: formatDateTimeLabel(sale.soldAt),
+      clientName: sale.buyerName || 'Cliente mostrador',
+      clientCedula: sale.buyerCedula || '',
+      clientPhone: sale.buyerPhone || '',
+      clientAddress: '',
+      rows: [
+        {
+          description: `${sale.model}${sale.color ? ` / ${sale.color}` : ''}${sale.specs ? ` (${sale.specs})` : ''}`,
+          detail: sale.imei ? `IMEI: ${sale.imei}` : sale.category || 'Producto',
+          qty: '1',
+          totalText: formatMoney(priceVal),
+        },
+      ],
+      totalPaid: priceVal,
+      balancePending: 0,
+      paymentMethodLabel: sale.paymentMethod || 'Pago en efectivo',
+      warrantyMonthsLabel: sale.warrantyMonths || '1',
+      includeSalePolicies: true,
+      fileName: `Factura-Venta-DubanTaller-${docNum}.pdf`,
     });
-
-    const streamData = ops.join('\n');
-    const encoder = new TextEncoder();
-    const chunks = [];
-    const offsets = [0];
-    let byteCursor = 0;
-
-    const pushStr = (s) => {
-      const b = encoder.encode(s);
-      chunks.push(b);
-      byteCursor += b.length;
-    };
-    const pushRaw = (u8) => {
-      chunks.push(u8);
-      byteCursor += u8.length;
-    };
-
-    pushStr('%PDF-1.4\n');
-    offsets[1] = byteCursor;
-    pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
-    offsets[2] = byteCursor;
-    pushStr('2 0 obj\n<< /Type /Pages /Kids [5 0 R] /Count 1 >>\nendobj\n');
-    offsets[3] = byteCursor;
-    pushStr('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
-    offsets[4] = byteCursor;
-    pushStr('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n');
-    offsets[5] = byteCursor;
-    const xObjRes = logoJpeg ? ' /XObject << /Im1 7 0 R >>' : '';
-    pushStr(
-      `5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xObjRes} >> /Contents 6 0 R >>\nendobj\n`
-    );
-    offsets[6] = byteCursor;
-    pushStr(`6 0 obj\n<< /Length ${streamData.length} >>\nstream\n${streamData}\nendstream\nendobj\n`);
-    if (logoJpeg) {
-      offsets[7] = byteCursor;
-      pushStr(
-        `7 0 obj\n<< /Type /XObject /Subtype /Image /Width ${logoJpeg.width} /Height ${logoJpeg.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logoJpeg.bytes.length} >>\nstream\n`
-      );
-      pushRaw(logoJpeg.bytes);
-      pushStr('\nendstream\nendobj\n');
-    }
-
-    const totalObjs = logoJpeg ? 8 : 7;
-    const xrefPos = byteCursor;
-    pushStr(`xref\n0 ${totalObjs}\n0000000000 65535 f \n`);
-    for (let id = 1; id < totalObjs; id += 1) {
-      pushStr(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
-    }
-    pushStr(`trailer\n<< /Size ${totalObjs} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`);
-
-    const bytes = new Uint8Array(byteCursor);
-    let pos = 0;
-    chunks.forEach((c) => {
-      bytes.set(c, pos);
-      pos += c.length;
-    });
-
-    const fileName = `Factura-Venta-DubanTaller-${docNum}.pdf`;
-    const blob = new Blob([bytes], { type: 'application/pdf' });
-
-    try {
-      const file = new File([blob], fileName, { type: 'application/pdf' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: fileName });
-        return;
-      }
-    } catch (err) {
-      if (err && err.name === 'AbortError') return;
-    }
-
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   // --- Exportar / Importar Respaldo JSON ---
@@ -5524,12 +5575,23 @@ export default function App() {
 
                         {(() => {
                           const canEditThis = canModifyRecord(rep);
+                          const waText = formatCustomWhatsAppMessage(
+                            data.waRepairTemplate || DEFAULT_DATA.waRepairTemplate,
+                            {
+                              cliente: rep.clientName,
+                              taller: data.shopName || 'Duban Taller',
+                              equipo: rep.deviceModel,
+                              trabajo: rep.workDescription,
+                              orden: rep.orderNumber,
+                              total: formatMoney(total),
+                              abono: formatMoney(paid),
+                              saldo: formatMoney(pending),
+                              saldo_texto: pending > 0 ? ` Saldo pendiente: ${formatMoney(pending)}.` : '',
+                            }
+                          );
                           const waUrl =
                             rep.status === 'listo'
-                              ? buildWhatsAppLink(
-                                  rep.clientPhone,
-                                  `Hola ${rep.clientName}, te escribimos de ${data.shopName || 'Duban Taller'}. Tu ${rep.deviceModel} (${rep.workDescription}) ya está LISTO para entregar.${pending > 0 ? ` Saldo pendiente: ${formatMoney(pending)}.` : ''}`
-                                )
+                              ? buildWhatsAppLink(rep.clientPhone, waText)
                               : null;
                           return (
                             <div
@@ -5537,27 +5599,46 @@ export default function App() {
                               style={{ display: 'flex', flexDirection: 'column', gap: '6px', paddingTop: '2px' }}
                             >
                               {waUrl && (
-                                <a
-                                  href={waUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  style={{
-                                    width: '100%',
-                                    boxSizing: 'border-box',
-                                    padding: '9px 10px',
-                                    borderRadius: '10px',
-                                    border: '1px solid rgba(37, 211, 102, 0.55)',
-                                    backgroundColor: 'rgba(37, 211, 102, 0.16)',
-                                    color: '#25D366',
-                                    fontSize: '12px',
-                                    fontWeight: 800,
-                                    textAlign: 'center',
-                                    textDecoration: 'none',
-                                    display: 'block',
-                                  }}
-                                >
-                                  Escribir por WhatsApp (Equipo listo)
-                                </a>
+                                <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '6px' }}>
+                                  <a
+                                    href={waUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{
+                                      boxSizing: 'border-box',
+                                      padding: '9px 8px',
+                                      borderRadius: '10px',
+                                      border: '1px solid rgba(37, 211, 102, 0.55)',
+                                      backgroundColor: 'rgba(37, 211, 102, 0.16)',
+                                      color: '#25D366',
+                                      fontSize: '11.5px',
+                                      fontWeight: 800,
+                                      textAlign: 'center',
+                                      textDecoration: 'none',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                    }}
+                                  >
+                                    WhatsApp (Listo)
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDownloadInvoicePDF(rep)}
+                                    style={{
+                                      padding: '9px 8px',
+                                      borderRadius: '10px',
+                                      border: '1px solid rgba(37, 211, 102, 0.45)',
+                                      backgroundColor: theme.cardSubtle,
+                                      color: '#25D366',
+                                      fontSize: '11.5px',
+                                      fontWeight: 800,
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    Enviar factura PDF
+                                  </button>
+                                </div>
                               )}
                               <div
                                 style={{
@@ -5854,12 +5935,11 @@ export default function App() {
                 )}
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '5px' }}>
                 {[
                   { id: 'todos', label: 'Todos' },
                   { id: 'reparacion', label: 'Arreglos' },
                   { id: 'venta_celular', label: 'Ventas' },
-                  { id: 'pedido', label: 'Pedidos' },
                 ].map((cat) => {
                   const active = movCategoryFilter === cat.id;
                   return (
@@ -6214,56 +6294,79 @@ export default function App() {
         {/* ================= PESTAÑA 2: REALIZAR PEDIDO ================= */}
         {activeTab === 'pedidos' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div>
-              <h2 style={{ fontSize: '19px', fontWeight: 800, margin: 0 }}>Realizar pedido</h2>
-              <p style={{ fontSize: '12px', color: theme.textSecondary, margin: '3px 0 0' }}>
-                Organiza compras locales para ahora y pedidos de AliExpress / China
-              </p>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <div>
+                <h2 style={{ fontSize: '19px', fontWeight: 800, margin: 0 }}>Realizar pedido</h2>
+                <p style={{ fontSize: '12px', color: theme.textSecondary, margin: '3px 0 0' }}>
+                  {isOwner
+                    ? 'Compras locales, proveedores y pedidos AliExpress / China'
+                    : 'Registra y gestiona los repuestos o equipos que hacen falta'}
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setOrdersSubTab('ahora')}
+                onClick={() => setShowOrdersMovementsModal(true)}
                 style={{
-                  padding: '11px 10px',
-                  borderRadius: '13px',
-                  border:
-                    ordersSubTab === 'ahora'
-                      ? `1.5px solid ${theme.accentGreenBright}`
-                      : `1px solid ${theme.border}`,
-                  backgroundColor: ordersSubTab === 'ahora' ? theme.accentGreenSoft : theme.cardSolid,
-                  color: ordersSubTab === 'ahora' ? theme.accentGreenText : theme.textSecondary,
-                  fontSize: '13px',
+                  padding: '8px 11px',
+                  borderRadius: '11px',
+                  border: `1.5px solid ${theme.accentGreenBright}`,
+                  background: theme.accentGreenSoft,
+                  color: theme.accentGreenText,
+                  fontSize: '11.5px',
                   fontWeight: 800,
                   cursor: 'pointer',
+                  whiteSpace: 'nowrap',
                 }}
               >
-                Pedidos para ahora ({data.orders.length})
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setOrdersSubTab('china')}
-                style={{
-                  padding: '11px 10px',
-                  borderRadius: '13px',
-                  border:
-                    ordersSubTab === 'china'
-                      ? `1.5px solid ${theme.accentGreenBright}`
-                      : `1px solid ${theme.border}`,
-                  backgroundColor: ordersSubTab === 'china' ? theme.accentGreenSoft : theme.cardSolid,
-                  color: ordersSubTab === 'china' ? theme.accentGreenText : theme.textSecondary,
-                  fontSize: '13px',
-                  fontWeight: 800,
-                  cursor: 'pointer',
-                }}
-              >
-                AliExpress / China ({data.chinaOrders.length})
+                Ver movimientos ({data.orders.length})
               </button>
             </div>
 
-            {ordersSubTab === 'ahora' && (
+            {isOwner && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => setOrdersSubTab('ahora')}
+                  style={{
+                    padding: '11px 10px',
+                    borderRadius: '13px',
+                    border:
+                      ordersSubTab === 'ahora'
+                        ? `1.5px solid ${theme.accentGreenBright}`
+                        : `1px solid ${theme.border}`,
+                    backgroundColor: ordersSubTab === 'ahora' ? theme.accentGreenSoft : theme.cardSolid,
+                    color: ordersSubTab === 'ahora' ? theme.accentGreenText : theme.textSecondary,
+                    fontSize: '13px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Pedidos para ahora ({data.orders.length})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setOrdersSubTab('china')}
+                  style={{
+                    padding: '11px 10px',
+                    borderRadius: '13px',
+                    border:
+                      ordersSubTab === 'china'
+                        ? `1.5px solid ${theme.accentGreenBright}`
+                        : `1px solid ${theme.border}`,
+                    backgroundColor: ordersSubTab === 'china' ? theme.accentGreenSoft : theme.cardSolid,
+                    color: ordersSubTab === 'china' ? theme.accentGreenText : theme.textSecondary,
+                    fontSize: '13px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  AliExpress / China ({data.chinaOrders.length})
+                </button>
+              </div>
+            )}
+
+            {(!isOwner || ordersSubTab === 'ahora') && (
               <>
                 {orderFormError && (
                   <div
@@ -6282,10 +6385,11 @@ export default function App() {
                 )}
 
                 <form
+                  ref={orderFormRef}
                   onSubmit={handleAddPurchaseOrder}
                   style={{
                     background: theme.card,
-                    border: `1px solid ${editingOrderId ? theme.accentGreenBright : theme.border}`,
+                    border: `1.5px solid ${editingOrderId ? theme.accentGreenBright : theme.border}`,
                     borderRadius: '18px',
                     padding: '14px',
                     display: 'flex',
@@ -6293,6 +6397,48 @@ export default function App() {
                     gap: '9px',
                   }}
                 >
+                  {/* Selector Pedido fácil vs Pedido detallado */}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={() => setOrderEntryMode('facil')}
+                      style={{
+                        padding: '8px 6px',
+                        borderRadius: '10px',
+                        border:
+                          orderEntryMode === 'facil'
+                            ? `1.5px solid ${theme.accentGreenBright}`
+                            : `1px solid ${theme.border}`,
+                        background: orderEntryMode === 'facil' ? theme.accentGreenSoft : theme.inputBg,
+                        color: orderEntryMode === 'facil' ? theme.accentGreenText : theme.textSecondary,
+                        fontSize: '12px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Pedido fácil
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOrderEntryMode('detallado')}
+                      style={{
+                        padding: '8px 6px',
+                        borderRadius: '10px',
+                        border:
+                          orderEntryMode === 'detallado'
+                            ? `1.5px solid ${theme.accentGreenBright}`
+                            : `1px solid ${theme.border}`,
+                        background: orderEntryMode === 'detallado' ? theme.accentGreenSoft : theme.inputBg,
+                        color: orderEntryMode === 'detallado' ? theme.accentGreenText : theme.textSecondary,
+                        fontSize: '12px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Pedido detallado
+                    </button>
+                  </div>
+
                   {editingOrderId && (
                     <div
                       style={{
@@ -6342,7 +6488,7 @@ export default function App() {
 
                   <input
                     type="text"
-                    placeholder="Repuesto o equipo a pedir * (puedes editar o escribir aquí)"
+                    placeholder="Repuesto o producto a pedir * (Ej: Pantalla Redmi Note 13)"
                     value={orderItemName}
                     onChange={(e) => {
                       setOrderItemName(e.target.value);
@@ -6351,56 +6497,13 @@ export default function App() {
                     style={{ ...baseInputStyle, fontWeight: 700 }}
                   />
 
-                  {isOwner && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                      <div style={{ fontSize: '11px', color: theme.textSecondary, fontWeight: 600 }}>
-                        Proveedor predeterminado (toca uno o escríbelo):
-                      </div>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
-                        {(data.suppliers || []).map((sup) => {
-                          const selected = orderSupplier === sup;
-                          return (
-                            <button
-                              key={sup}
-                              type="button"
-                              onClick={() => setOrderSupplier(selected ? '' : sup)}
-                              style={{
-                                padding: '5px 9px',
-                                borderRadius: '999px',
-                                border: selected
-                                  ? `1.5px solid ${theme.accentGreenBright}`
-                                  : `1px solid ${theme.border}`,
-                                backgroundColor: selected ? theme.accentGreenSoft : theme.inputBg,
-                                color: selected ? theme.accentGreenText : theme.textSecondary,
-                                fontSize: '11px',
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                              }}
-                            >
-                              {sup}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: isOwner ? '1.3fr 0.7fr' : '1fr 1fr',
+                      gridTemplateColumns: isOwner ? '0.75fr 1.25fr' : '1fr',
                       gap: '8px',
                     }}
                   >
-                    {isOwner && (
-                      <input
-                        type="text"
-                        placeholder="Proveedor / Local"
-                        value={orderSupplier}
-                        onChange={(e) => setOrderSupplier(e.target.value)}
-                        style={baseInputStyle}
-                      />
-                    )}
                     <input
                       type="number"
                       min="1"
@@ -6409,31 +6512,81 @@ export default function App() {
                       onChange={(e) => setOrderQuantity(e.target.value)}
                       style={baseInputStyle}
                     />
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      placeholder="Costo total (opcional)"
-                      value={orderCost}
-                      onChange={(e) => setOrderCost(formatMoneyInput(e.target.value))}
-                      style={baseInputStyle}
-                    />
+                    {isOwner && (
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="Costo compra (opcional)"
+                        value={orderCost}
+                        onChange={(e) => setOrderCost(formatMoneyInput(e.target.value))}
+                        style={baseInputStyle}
+                      />
+                    )}
                   </div>
 
-                  <input
-                    type="text"
-                    placeholder="Para qué cliente / orden es (opcional)"
-                    value={orderClientRef}
-                    onChange={(e) => setOrderClientRef(e.target.value)}
-                    style={baseInputStyle}
-                  />
+                  {orderEntryMode === 'detallado' && (
+                    <div className="ios-chip-stage" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {isOwner && data.showSupplierPicker && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                          <div style={{ fontSize: '11px', color: theme.textSecondary, fontWeight: 600 }}>
+                            Proveedor predeterminado:
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                            {(data.suppliers || []).map((sup) => {
+                              const selected = orderSupplier === sup;
+                              return (
+                                <button
+                                  key={sup}
+                                  type="button"
+                                  onClick={() => setOrderSupplier(selected ? '' : sup)}
+                                  style={{
+                                    padding: '5px 9px',
+                                    borderRadius: '999px',
+                                    border: selected
+                                      ? `1.5px solid ${theme.accentGreenBright}`
+                                      : `1px solid ${theme.border}`,
+                                    backgroundColor: selected ? theme.accentGreenSoft : theme.inputBg,
+                                    color: selected ? theme.accentGreenText : theme.textSecondary,
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  {sup}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
-                  <input
-                    type="text"
-                    placeholder="Notas del pedido (color, con marco, calidad JK/GX, etc.)"
-                    value={orderNotes}
-                    onChange={(e) => setOrderNotes(e.target.value)}
-                    style={baseInputStyle}
-                  />
+                      {isOwner && (
+                        <input
+                          type="text"
+                          placeholder="Proveedor / Local (opcional)"
+                          value={orderSupplier}
+                          onChange={(e) => setOrderSupplier(e.target.value)}
+                          style={baseInputStyle}
+                        />
+                      )}
+
+                      <input
+                        type="text"
+                        placeholder="Para qué cliente / orden es (opcional)"
+                        value={orderClientRef}
+                        onChange={(e) => setOrderClientRef(e.target.value)}
+                        style={baseInputStyle}
+                      />
+
+                      <input
+                        type="text"
+                        placeholder="Notas del pedido (color, calidad JK/GX, etc.)"
+                        value={orderNotes}
+                        onChange={(e) => setOrderNotes(e.target.value)}
+                        style={baseInputStyle}
+                      />
+                    </div>
+                  )}
 
                   <button
                     type="submit"
@@ -6449,7 +6602,7 @@ export default function App() {
                       cursor: 'pointer',
                     }}
                   >
-                    {editingOrderId ? 'Guardar cambios del pedido' : '+ Agregar a pedidos para ahora'}
+                    {editingOrderId ? 'Guardar cambios del pedido' : '+ Agregar pedido'}
                   </button>
                 </form>
 
@@ -6654,9 +6807,20 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const qtyPrefix = Number(ord.quantity) > 1 ? `${ord.quantity}x ` : '';
-                                  const noteExtra = ord.notes ? ` (${ord.notes})` : '';
-                                  copyTextToClipboard(`- ${qtyPrefix}${ord.itemName}${noteExtra}`, 'Pedido copiado');
+                                  if (Array.isArray(ord.groupedItems) && ord.groupedItems.length > 0) {
+                                    const linesTxt = ord.groupedItems
+                                      .map((sub) => {
+                                        const qP = Number(sub.quantity) > 1 ? `${sub.quantity}x ` : '';
+                                        const nE = sub.notes ? ` (${sub.notes})` : '';
+                                        return `- ${qP}${sub.itemName}${nE}`;
+                                      })
+                                      .join('\n\n');
+                                    copyTextToClipboard(linesTxt, 'Pedidos copiados por separado');
+                                  } else {
+                                    const qtyPrefix = Number(ord.quantity) > 1 ? `${ord.quantity}x ` : '';
+                                    const noteExtra = ord.notes ? ` (${ord.notes})` : '';
+                                    copyTextToClipboard(`- ${qtyPrefix}${ord.itemName}${noteExtra}`, 'Pedido copiado');
+                                  }
                                 }}
                                 title="Copiar pedido"
                                 style={{
@@ -6714,7 +6878,7 @@ export default function App() {
                             <div style={{ fontSize: '12px', color: theme.textMuted }}>{ord.notes}</div>
                           )}
 
-                          {cost > 0 && (
+                          {isOwner && cost > 0 && (
                             <div style={{ fontSize: '12px' }}>
                               Costo total: <strong>{renderMoney(cost)}</strong>
                             </div>
@@ -6755,7 +6919,7 @@ export default function App() {
               </>
             )}
 
-            {ordersSubTab === 'china' && (
+            {isOwner && ordersSubTab === 'china' && (
               <>
                 {chinaFormError && (
                   <div
@@ -7190,7 +7354,7 @@ export default function App() {
               <div>
                 <h2 style={{ fontSize: '19px', fontWeight: 800, margin: 0 }}>Productos</h2>
                 <p style={{ fontSize: '12px', color: theme.textSecondary, margin: '3px 0 0' }}>
-                  Celulares, scooters, aires, bafles y más equipos en venta
+                  Celulares, scooters, aires, bafles y equipos en venta
                 </p>
               </div>
               <span
@@ -7235,6 +7399,48 @@ export default function App() {
                 gap: '9px',
               }}
             >
+              {/* Toggle Modo Sencillo vs Modo Detallado */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => setProductEntryMode('sencillo')}
+                  style={{
+                    padding: '8px 6px',
+                    borderRadius: '10px',
+                    border:
+                      productEntryMode === 'sencillo'
+                        ? `1.5px solid ${theme.accentGreenBright}`
+                        : `1px solid ${theme.border}`,
+                    background: productEntryMode === 'sencillo' ? theme.accentGreenSoft : theme.inputBg,
+                    color: productEntryMode === 'sencillo' ? theme.accentGreenText : theme.textSecondary,
+                    fontSize: '12px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Registro rápido
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProductEntryMode('detallado')}
+                  style={{
+                    padding: '8px 6px',
+                    borderRadius: '10px',
+                    border:
+                      productEntryMode === 'detallado'
+                        ? `1.5px solid ${theme.accentGreenBright}`
+                        : `1px solid ${theme.border}`,
+                    background: productEntryMode === 'detallado' ? theme.accentGreenSoft : theme.inputBg,
+                    color: productEntryMode === 'detallado' ? theme.accentGreenText : theme.textSecondary,
+                    fontSize: '12px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Registro detallado
+                </button>
+              </div>
+
               <div>
                 <div style={{ fontSize: '11.5px', fontWeight: 700, color: theme.accentGreenText, marginBottom: '6px' }}>
                   ¿Qué vas a vender?
@@ -7285,7 +7491,7 @@ export default function App() {
                 type="text"
                 placeholder={
                   productCategoryInput === 'Celular'
-                    ? 'Modelo del celular * (Ej: iPhone 13 128GB Azul)'
+                    ? 'Modelo del celular * (Ej: iPhone 12 Pro Max 256GB)'
                     : `Nombre o modelo (${productCategoryInput}) *`
                 }
                 value={phoneModelInput}
@@ -7296,20 +7502,12 @@ export default function App() {
                 style={{ ...baseInputStyle, fontWeight: 700 }}
               />
 
-              <input
-                type="text"
-                placeholder="Estado / Detalles (Ej: Batería 90%, libre, con caja)"
-                value={phoneSpecsInput}
-                onChange={(e) => setPhoneSpecsInput(e.target.value)}
-                style={baseInputStyle}
-              />
-
-              <div style={{ display: 'grid', gridTemplateColumns: isOwner ? '1fr 1fr' : '1fr', gap: '8px' }}>
-                {isOwner && (
+              <div style={{ display: 'grid', gridTemplateColumns: isOwner && productEntryMode === 'detallado' ? '1fr 1fr' : '1fr', gap: '8px' }}>
+                {isOwner && productEntryMode === 'detallado' && (
                   <input
                     type="text"
                     inputMode="numeric"
-                    placeholder="Costo compra (opcional)"
+                    placeholder="Costo compra (solo Admin)"
                     value={phoneCostInput}
                     onChange={(e) => setPhoneCostInput(formatMoneyInput(e.target.value))}
                     style={baseInputStyle}
@@ -7318,7 +7516,7 @@ export default function App() {
                 <input
                   type="text"
                   inputMode="numeric"
-                  placeholder="Precio de venta * (Ej: 1.650.000)"
+                  placeholder="Precio de venta * (Ej: 1.390.000)"
                   value={phoneSalePriceInput}
                   onChange={(e) => {
                     setPhoneSalePriceInput(formatMoneyInput(e.target.value));
@@ -7328,13 +7526,42 @@ export default function App() {
                 />
               </div>
 
-              <input
-                type="text"
-                placeholder="Notas adicionales (IMEI, accesorios, etc.)"
-                value={phoneNotesInput}
-                onChange={(e) => setPhoneNotesInput(e.target.value)}
-                style={baseInputStyle}
-              />
+              {productEntryMode === 'detallado' && (
+                <div className="ios-chip-stage" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <input
+                      type="text"
+                      placeholder="Color (Ej: Negro)"
+                      value={phoneColorInput}
+                      onChange={(e) => setPhoneColorInput(e.target.value)}
+                      style={baseInputStyle}
+                    />
+                    <input
+                      type="text"
+                      placeholder="IMEI / Serial (opcional)"
+                      value={phoneImeiInput}
+                      onChange={(e) => setPhoneImeiInput(e.target.value)}
+                      style={baseInputStyle}
+                    />
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="Estado / Capacidad (Ej: 256GB, Batería 90%, libre)"
+                    value={phoneSpecsInput}
+                    onChange={(e) => setPhoneSpecsInput(e.target.value)}
+                    style={baseInputStyle}
+                  />
+
+                  <input
+                    type="text"
+                    placeholder="Notas adicionales (accesorios, detalles, etc.)"
+                    value={phoneNotesInput}
+                    onChange={(e) => setPhoneNotesInput(e.target.value)}
+                    style={baseInputStyle}
+                  />
+                </div>
+              )}
 
               <button
                 type="submit"
@@ -7395,7 +7622,7 @@ export default function App() {
                   color: theme.textMuted,
                 }}
               >
-                No hay celulares en esta lista.
+                No hay productos en esta lista.
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
@@ -7431,9 +7658,9 @@ export default function App() {
                             </span>
                             <span style={{ fontSize: '15px', fontWeight: 800 }}>{ph.model}</span>
                           </div>
-                          {ph.specs && (
+                          {(ph.color || ph.specs || ph.imei) && (
                             <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '2px' }}>
-                              {ph.specs}
+                              {[ph.color, ph.specs, ph.imei ? `IMEI: ${ph.imei}` : ''].filter(Boolean).join(' • ')}
                             </div>
                           )}
                         </div>
@@ -7456,12 +7683,17 @@ export default function App() {
                         <div style={{ fontSize: '12px', color: theme.textMuted }}>{ph.notes}</div>
                       )}
 
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
                         <div>
-                          <span style={{ fontSize: '11px', color: theme.textMuted }}>Precio: </span>
+                          <span style={{ fontSize: '11px', color: theme.textMuted }}>Venta: </span>
                           <strong style={{ fontSize: '15px', color: theme.accentGreenText }}>
                             {renderMoney(ph.salePrice)}
                           </strong>
+                          {isOwner && Number(ph.costPrice) > 0 && (
+                            <span style={{ fontSize: '11px', color: theme.textMuted, marginLeft: '8px' }}>
+                              (Compra: {renderMoney(ph.costPrice)})
+                            </span>
+                          )}
                         </div>
 
                         <div style={{ display: 'flex', gap: '6px' }}>
@@ -8074,6 +8306,49 @@ export default function App() {
                     </button>
                   </div>
 
+                  {/* Interruptor para mostrar u ocultar "Proveedores predeterminados" en Pedidos */}
+                  <div
+                    style={{
+                      borderTop: `1px solid ${theme.border}`,
+                      paddingTop: '10px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '10px',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '12.5px', fontWeight: 800, color: theme.textPrimary }}>
+                        Proveedores predeterminados en Pedidos
+                      </div>
+                      <div style={{ fontSize: '11px', color: theme.textSecondary }}>
+                        Mostrar u ocultar botones rápidos de proveedores al pedir
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setData((prev) => ({
+                          ...prev,
+                          showSupplierPicker: !prev.showSupplierPicker,
+                        }))
+                      }
+                      style={{
+                        padding: '7px 12px',
+                        borderRadius: '999px',
+                        border: `1.5px solid ${data.showSupplierPicker ? theme.accentGreenBright : theme.border}`,
+                        background: data.showSupplierPicker ? theme.accentGreenSoft : theme.inputBg,
+                        color: data.showSupplierPicker ? theme.accentGreenText : theme.textMuted,
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {data.showSupplierPicker ? 'Visible' : 'Oculto'}
+                    </button>
+                  </div>
+
                   {/* Categorías de "¿Qué vas a vender?" en Productos */}
                   <div
                     style={{
@@ -8666,6 +8941,61 @@ export default function App() {
                       />
                     </div>
                   </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <div>
+                      <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
+                        Instagram / Contacto factura
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ej: @dubantaller"
+                        value={data.shopSocial || ''}
+                        onChange={(e) => setData((prev) => ({ ...prev, shopSocial: e.target.value }))}
+                        style={baseInputStyle}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
+                        Info de pago / Cuenta
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ej: Nequi / Bancolombia..."
+                        value={data.shopBankInfo || ''}
+                        onChange={(e) => setData((prev) => ({ ...prev, shopBankInfo: e.target.value }))}
+                        style={baseInputStyle}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ fontSize: '12px', fontWeight: 800, color: theme.accentGreenText }}>
+                      Mensajes predeterminados de WhatsApp
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '10.5px', color: theme.textSecondary, display: 'block', marginBottom: '3px' }}>
+                        Mensaje para equipo listo (variables: {'{cliente}'}, {'{equipo}'}, {'{trabajo}'}, {'{orden}'}, {'{saldo_texto}'})
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={data.waRepairTemplate || ''}
+                        onChange={(e) => setData((prev) => ({ ...prev, waRepairTemplate: e.target.value }))}
+                        style={{ ...baseInputStyle, resize: 'vertical' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '10.5px', color: theme.textSecondary, display: 'block', marginBottom: '3px' }}>
+                        Mensaje para venta de producto (variables: {'{cliente}'}, {'{producto}'}, {'{total}'}, {'{taller}'})
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={data.waSaleTemplate || ''}
+                        onChange={(e) => setData((prev) => ({ ...prev, waSaleTemplate: e.target.value }))}
+                        style={{ ...baseInputStyle, resize: 'vertical' }}
+                      />
+                    </div>
+                  </div>
                 </CollapsibleSection>
 
                 {/* Minimizado al inicio: Copia de seguridad */}
@@ -9233,7 +9563,7 @@ export default function App() {
         </div>
       )}
 
-      {/* ================= MODAL REGISTRAR VENTA DE CELULAR ================= */}
+      {/* ================= MODAL REGISTRAR VENTA DE PRODUCTO (CON CÉDULA, WHATSAPP Y GARANTÍA) ================= */}
       {phoneToSell && (
         <div
           className="ios-backdrop-enter"
@@ -9255,14 +9585,16 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
-              maxWidth: '350px',
+              maxWidth: '375px',
               backgroundColor: theme.cardSolid,
               border: `1px solid ${theme.borderStrong}`,
               borderRadius: '20px',
               padding: '20px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '10px',
+              gap: '9px',
+              maxHeight: '90dvh',
+              overflowY: 'auto',
             }}
           >
             <div style={{ fontSize: '16px', fontWeight: 800 }}>
@@ -9270,11 +9602,44 @@ export default function App() {
             </div>
             <input
               type="text"
-              placeholder="Nombre del comprador (opcional)"
+              placeholder="Nombre del comprador *"
               value={sellBuyerName}
               onChange={(e) => setSellBuyerName(e.target.value)}
               style={baseInputStyle}
             />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <input
+                type="text"
+                placeholder="Cédula / NIT"
+                value={sellBuyerCedula}
+                onChange={(e) => setSellBuyerCedula(e.target.value)}
+                style={baseInputStyle}
+              />
+              <input
+                type="tel"
+                placeholder="Teléfono / WhatsApp"
+                value={sellBuyerPhone}
+                onChange={(e) => setSellBuyerPhone(e.target.value)}
+                style={baseInputStyle}
+              />
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 0.7fr', gap: '8px' }}>
+              <input
+                type="text"
+                placeholder="Forma de pago (Ej: Pago en efectivo)"
+                value={sellPaymentMethod}
+                onChange={(e) => setSellPaymentMethod(e.target.value)}
+                style={baseInputStyle}
+              />
+              <input
+                type="number"
+                min="0"
+                placeholder="Garantía (meses)"
+                value={sellWarrantyMonths}
+                onChange={(e) => setSellWarrantyMonths(e.target.value)}
+                style={baseInputStyle}
+              />
+            </div>
             <div>
               <label style={{ fontSize: '11px', color: theme.textSecondary, display: 'block', marginBottom: '4px' }}>
                 Precio final de venta
@@ -9391,12 +9756,19 @@ export default function App() {
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '8px' }}>
+            <input
+              type="text"
+              placeholder="Nombre del cliente *"
+              value={repClientName}
+              onChange={(e) => setRepClientName(e.target.value)}
+              style={baseInputStyle}
+            />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
               <input
                 type="text"
-                placeholder="Nombre del cliente *"
-                value={repClientName}
-                onChange={(e) => setRepClientName(e.target.value)}
+                placeholder="Cédula (opcional)"
+                value={repClientCedula}
+                onChange={(e) => setRepClientCedula(e.target.value)}
                 style={baseInputStyle}
               />
               <input
@@ -9939,7 +10311,7 @@ export default function App() {
         );
       })()}
 
-      {/* ================= VISTA FACTURA IMPRIMIBLE / DESCARGABLE PDF ================= */}
+      {/* ================= VISTA FACTURA ESTILO JUAN ASOYA (REPARACIÓN) ================= */}
       {invoiceRepair && (() => {
         const rep = invoiceRepair;
         const trayMeta = (data.trayOptions || INITIAL_TRAY_OPTIONS).find(
@@ -9961,12 +10333,12 @@ export default function App() {
               color: theme.textPrimary,
               overflowY: 'auto',
               paddingTop: 'calc(24px + env(safe-area-inset-top))',
-              paddingRight: '16px',
-              paddingBottom: '34px',
-              paddingLeft: '16px',
+              paddingRight: '14px',
+              paddingBottom: '36px',
+              paddingLeft: '14px',
             }}
           >
-            <div style={{ maxWidth: '480px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ maxWidth: '500px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div className="no-print-btn" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                 <button
                   type="button"
@@ -10016,116 +10388,186 @@ export default function App() {
                       cursor: 'pointer',
                     }}
                   >
-                    Descargar PDF
+                    Compartir / PDF
                   </button>
                 </div>
               </div>
 
+              {/* Hoja blanca profesional estilo Juan Asoya */}
               <div
                 style={{
-                  background: theme.card,
-                  border: `1.5px solid ${theme.borderStrong}`,
-                  borderRadius: '18px',
-                  padding: '18px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '12px',
+                  backgroundColor: '#FFFFFF',
+                  color: '#0F172A',
+                  borderRadius: '16px',
+                  overflow: 'hidden',
+                  boxShadow: '0 16px 38px rgba(0, 0, 0, 0.35)',
+                  border: '1px solid #CBD5E1',
                 }}
               >
-                <div style={{ borderBottom: `1px solid ${theme.border}`, paddingBottom: '12px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                      <BrandLogoMark logoSrc={data.shopLogo} size={46} borderRadius="12px" theme={theme} />
-                      <div>
-                        <div style={{ fontSize: '17px', fontWeight: 800, lineHeight: 1.2 }}>
-                          {data.shopName || 'Dubante de celulares'}
-                        </div>
-                        <div style={{ fontSize: '11px', color: theme.textSecondary, marginTop: '3px' }}>
-                          {formatDateTimeLabel(rep.createdAt)}
-                        </div>
-                      </div>
-                    </div>
-                    <span
-                      style={{
-                        fontSize: '12px',
-                        fontWeight: 800,
-                        padding: '5px 10px',
-                        borderRadius: '9px',
-                        background: theme.accentGreenSoft,
-                        color: theme.accentGreenText,
-                        flexShrink: 0,
-                      }}
-                    >
-                      ORDEN #{rep.orderNumber}
-                    </span>
-                  </div>
-                  {(data.shopPhone || data.shopAddress) && (
-                    <div style={{ fontSize: '11px', color: theme.textSecondary, marginTop: '7px' }}>
-                      {data.shopPhone ? `Tel: ${data.shopPhone}` : ''}
-                      {data.shopPhone && data.shopAddress ? ' • ' : ''}
-                      {data.shopAddress ? data.shopAddress : ''}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <div style={{ fontSize: '11px', fontWeight: 800, color: theme.textMuted, marginBottom: '4px' }}>
-                    DATOS DEL CLIENTE
-                  </div>
-                  <div style={{ fontSize: '13px', lineHeight: 1.5 }}>
-                    <div><strong>Nombre:</strong> {rep.clientName}</div>
-                    {rep.clientPhone && <div><strong>Teléfono:</strong> {rep.clientPhone}</div>}
-                    {rep.clientAddress && <div><strong>Dirección:</strong> {rep.clientAddress}</div>}
-                  </div>
-                </div>
-
-                <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: '10px' }}>
-                  <div style={{ fontSize: '11px', fontWeight: 800, color: theme.textMuted, marginBottom: '4px' }}>
-                    EQUIPO Y SERVICIO TÉCNICO
-                  </div>
-                  <div style={{ fontSize: '13px', lineHeight: 1.55 }}>
-                    <div><strong>Celular:</strong> {rep.deviceModel}</div>
-                    <div><strong>Trabajo / Arreglo:</strong> {rep.workDescription}</div>
-                    {rep.receivedState && <div><strong>Estado al recibir:</strong> {rep.receivedState}</div>}
-                    <div><strong>Bandeja / Accesorios:</strong> {trayMeta?.label || 'Con bandeja SIM'}</div>
-                    <div><strong>Contraseña / Patrón:</strong> {getLockSummaryLabel(rep)}</div>
-                    {rep.notes && <div><strong>Notas:</strong> {rep.notes}</div>}
-                  </div>
-                </div>
-
+                {/* Encabezado oscuro geométrico */}
                 <div
                   style={{
-                    borderTop: `1px solid ${theme.border}`,
-                    paddingTop: '12px',
+                    background:
+                      'repeating-linear-gradient(135deg, #0B1118 0px, #0B1118 14px, #16202C 14px, #16202C 15px)',
+                    color: '#FFFFFF',
+                    padding: '20px 18px',
                     display: 'flex',
-                    flexDirection: 'column',
-                    gap: '6px',
-                    fontSize: '13px',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '12px',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: theme.textSecondary }}>Valor total del servicio:</span>
-                    <strong>{formatMoney(total)}</strong>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <BrandLogoMark logoSrc={data.shopLogo} size={46} borderRadius="11px" theme={theme} />
+                    <div style={{ fontSize: '13px', fontWeight: 800, letterSpacing: '0.5px', textTransform: 'uppercase' }}>
+                      {data.shopName || 'DUBAN TALLER'}
+                    </div>
+                    <div style={{ fontSize: '10px', color: '#CBD5E1' }}>
+                      Venta, Reparación y Mantenimiento
+                    </div>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: theme.textSecondary }}>Total abonado:</span>
-                    <strong style={{ color: theme.success }}>{formatMoney(paid)}</strong>
-                  </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      fontSize: '16px',
-                      paddingTop: '6px',
-                      borderTop: `1px dashed ${theme.borderStrong}`,
-                    }}
-                  >
-                    <span style={{ fontWeight: 800 }}>Saldo pendiente:</span>
-                    <strong style={{ color: pending > 0 ? theme.danger : theme.success }}>
-                      {formatMoney(pending)}
-                    </strong>
+
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontSize: '24px', fontWeight: 900, letterSpacing: '1px' }}>FACTURA</div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#E2E8F0', marginTop: '4px' }}>
+                      Orden N° {String(rep.orderNumber).padStart(6, '0')}
+                    </div>
+                    <div style={{ fontSize: '10px', color: '#CBD5E1', marginTop: '2px' }}>
+                      Fecha: {formatDateTimeLabel(rep.createdAt)}
+                    </div>
+                    {(data.shopAddress || data.shopPhone) && (
+                      <div style={{ fontSize: '9.5px', color: '#94A3B8', marginTop: '3px' }}>
+                        {data.shopAddress} {data.shopPhone ? `• ${data.shopPhone}` : ''}
+                      </div>
+                    )}
                   </div>
                 </div>
+
+                {/* Cuerpo factura */}
+                <div style={{ padding: '18px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <div>
+                    <div style={{ fontSize: '11.5px', fontWeight: 800, letterSpacing: '0.4px', marginBottom: '6px' }}>
+                      INFORMACIÓN DEL CLIENTE
+                    </div>
+                    <div style={{ fontSize: '12px', lineHeight: 1.55, color: '#1E293B' }}>
+                      <div><strong>NOMBRE:</strong> {rep.clientName}</div>
+                      {rep.clientCedula && <div><strong>CÉDULA:</strong> {rep.clientCedula}</div>}
+                      {rep.clientPhone && <div><strong>NÚMERO:</strong> {rep.clientPhone}</div>}
+                      {rep.clientAddress && <div><strong>DIRECCIÓN:</strong> {rep.clientAddress}</div>}
+                    </div>
+                  </div>
+
+                  {/* Tabla estilo Juan Asoya */}
+                  <div style={{ border: '1px solid #CBD5E1', borderRadius: '8px', overflow: 'hidden' }}>
+                    <div
+                      style={{
+                        backgroundColor: '#0F172A',
+                        color: '#FFFFFF',
+                        display: 'grid',
+                        gridTemplateColumns: '1.8fr 1fr 0.9fr',
+                        padding: '8px 10px',
+                        fontSize: '10.5px',
+                        fontWeight: 800,
+                      }}
+                    >
+                      <span>DESCRIPCIÓN</span>
+                      <span>DETALLE</span>
+                      <span style={{ textAlign: 'right' }}>TOTAL</span>
+                    </div>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '1.8fr 1fr 0.9fr',
+                        padding: '9px 10px',
+                        fontSize: '11.5px',
+                        borderBottom: '1px solid #E2E8F0',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <span><strong>{rep.deviceModel}</strong> — {rep.workDescription}</span>
+                      <span style={{ color: '#475569' }}>{trayMeta?.label || 'Con bandeja'}</span>
+                      <span style={{ textAlign: 'right', fontWeight: 700 }}>{formatMoney(total)}</span>
+                    </div>
+                    {rep.receivedState && (
+                      <div style={{ padding: '7px 10px', fontSize: '11px', color: '#475569', backgroundColor: '#F8FAFC' }}>
+                        <strong>Estado al recibir:</strong> {rep.receivedState}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Totales */}
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '5px' }}>
+                    <div style={{ fontSize: '12px', color: '#334155' }}>
+                      Abonado: <strong>{formatMoney(paid)}</strong>
+                    </div>
+                    <div
+                      style={{
+                        backgroundColor: '#0F172A',
+                        color: '#FFFFFF',
+                        padding: '8px 14px',
+                        borderRadius: '6px',
+                        fontSize: '13px',
+                        fontWeight: 800,
+                        display: 'flex',
+                        gap: '16px',
+                      }}
+                    >
+                      <span>{pending > 0 ? 'SALDO PENDIENTE' : 'TOTAL PAGADO'}</span>
+                      <span>{formatMoney(pending > 0 ? pending : paid)}</span>
+                    </div>
+                  </div>
+
+                  {/* Políticas de Garantía completas */}
+                  <div style={{ borderTop: '1px solid #CBD5E1', paddingTop: '10px', fontSize: '10.5px', color: '#334155', lineHeight: 1.45 }}>
+                    <div style={{ fontWeight: 800, color: '#0F172A', marginBottom: '4px' }}>CONDICIONES DE GARANTÍA</div>
+                    <p style={{ margin: '0 0 6px' }}>
+                      El servicio cuenta con una garantía de <strong>20 días</strong> a partir de la fecha de entrega. La garantía cubre únicamente fallas atribuibles al trabajo realizado o defectos de fábrica del repuesto instalado.
+                    </p>
+                    <div style={{ fontWeight: 800, color: '#0F172A', marginBottom: '3px' }}>
+                      La garantía NO aplica en los siguientes casos:
+                    </div>
+                    <ul style={{ margin: '0 0 8px', paddingLeft: '16px' }}>
+                      {INVOICE_WARRANTY_NO_CASES.map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                    <div style={{ fontSize: '10px', color: '#0F172A' }}>
+                      <strong>DECLARACIÓN:</strong> Con mi firma certifico que recibí el equipo descrito en buen estado, con sus respectivos accesorios (si aplica), y acepto las condiciones establecidas en este documento.
+                    </div>
+                  </div>
+
+                  {/* Bloque Contacto / Pago / Firma */}
+                  <div
+                    style={{
+                      borderTop: '1px solid #E2E8F0',
+                      paddingTop: '10px',
+                      display: 'grid',
+                      gridTemplateColumns: '1fr 1fr',
+                      gap: '10px',
+                      fontSize: '10px',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 800 }}>CONTACTO Y PAGO</div>
+                      <div>{data.shopSocial || data.shopPhone || 'Duban Taller'}</div>
+                      <div>{data.shopBankInfo || 'Efectivo / Transferencia'}</div>
+                    </div>
+                    <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+                      <div style={{ borderTop: '1px solid #0F172A', paddingTop: '4px', fontWeight: 800 }}>
+                        FIRMA {data.shopName || 'DUBAN TALLER'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Franja inferior geométrica */}
+                <div
+                  style={{
+                    height: '18px',
+                    background:
+                      'repeating-linear-gradient(135deg, #0B1118 0px, #0B1118 14px, #1E293B 14px, #1E293B 15px)',
+                  }}
+                />
               </div>
             </div>
           </div>
@@ -10233,6 +10675,57 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            {(() => {
+              const saleWaMsg = formatCustomWhatsAppMessage(
+                data.waSaleTemplate || DEFAULT_DATA.waSaleTemplate,
+                {
+                  cliente: selectedSaleDetail.buyerName || 'Cliente',
+                  producto: selectedSaleDetail.model,
+                  total: formatMoney(selectedSaleDetail.salePrice),
+                  taller: data.shopName || 'Duban Taller',
+                }
+              );
+              const saleWaLink = buildWhatsAppLink(selectedSaleDetail.buyerPhone, saleWaMsg);
+              return saleWaLink ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '7px' }}>
+                  <a
+                    href={saleWaLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      padding: '10px 8px',
+                      borderRadius: '11px',
+                      border: '1px solid rgba(37, 211, 102, 0.55)',
+                      backgroundColor: 'rgba(37, 211, 102, 0.16)',
+                      color: '#25D366',
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      textAlign: 'center',
+                      textDecoration: 'none',
+                    }}
+                  >
+                    WhatsApp comprador
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadSaleInvoicePDF(selectedSaleDetail)}
+                    style={{
+                      padding: '10px 8px',
+                      borderRadius: '11px',
+                      border: '1px solid rgba(37, 211, 102, 0.45)',
+                      backgroundColor: theme.cardSubtle,
+                      color: '#25D366',
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Enviar factura PDF
+                  </button>
+                </div>
+              ) : null;
+            })()}
 
             <div style={{ display: 'grid', gridTemplateColumns: canModifyRecord(selectedSaleDetail) ? '1fr 1fr' : '1fr', gap: '8px' }}>
               <button
@@ -10437,10 +10930,11 @@ export default function App() {
         </div>
       )}
 
-      {/* ================= VISTA FACTURA DE VENTA DE PRODUCTO ================= */}
+      {/* ================= VISTA FACTURA ESTILO JUAN ASOYA (VENTA PRODUCTO) ================= */}
       {invoiceSale && (() => {
         const priceVal = Number(invoiceSale.salePrice) || 0;
         const docNum = invoiceSale.orderNumber || String(invoiceSale.id || '').slice(-4);
+        const wMonths = invoiceSale.warrantyMonths || '1';
         return (
           <div
             id="dubante-invoice-sheet"
@@ -10453,12 +10947,12 @@ export default function App() {
               color: theme.textPrimary,
               overflowY: 'auto',
               paddingTop: 'calc(24px + env(safe-area-inset-top))',
-              paddingRight: '16px',
-              paddingBottom: '34px',
-              paddingLeft: '16px',
+              paddingRight: '14px',
+              paddingBottom: '36px',
+              paddingLeft: '14px',
             }}
           >
-            <div style={{ maxWidth: '480px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ maxWidth: '500px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div className="no-print-btn" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                 <button
                   type="button"
@@ -10508,93 +11002,193 @@ export default function App() {
                       cursor: 'pointer',
                     }}
                   >
-                    Descargar PDF
+                    Compartir / PDF
                   </button>
                 </div>
               </div>
 
               <div
                 style={{
-                  background: theme.card,
-                  border: `1.5px solid ${theme.borderStrong}`,
-                  borderRadius: '18px',
-                  padding: '18px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '12px',
+                  backgroundColor: '#FFFFFF',
+                  color: '#0F172A',
+                  borderRadius: '16px',
+                  overflow: 'hidden',
+                  boxShadow: '0 16px 38px rgba(0, 0, 0, 0.35)',
+                  border: '1px solid #CBD5E1',
                 }}
               >
-                <div style={{ borderBottom: `1px solid ${theme.border}`, paddingBottom: '12px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                      <BrandLogoMark logoSrc={data.shopLogo} size={46} borderRadius="12px" theme={theme} />
-                      <div>
-                        <div style={{ fontSize: '17px', fontWeight: 800, lineHeight: 1.2 }}>
-                          {data.shopName || 'Dubante de celulares'}
-                        </div>
-                        <div style={{ fontSize: '11px', color: theme.textSecondary, marginTop: '3px' }}>
-                          {formatDateTimeLabel(invoiceSale.soldAt)}
-                        </div>
-                      </div>
+                <div
+                  style={{
+                    background:
+                      'repeating-linear-gradient(135deg, #0B1118 0px, #0B1118 14px, #16202C 14px, #16202C 15px)',
+                    color: '#FFFFFF',
+                    padding: '20px 18px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '12px',
+                  }}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <BrandLogoMark logoSrc={data.shopLogo} size={46} borderRadius="11px" theme={theme} />
+                    <div style={{ fontSize: '13px', fontWeight: 800, letterSpacing: '0.5px', textTransform: 'uppercase' }}>
+                      {data.shopName || 'DUBAN TALLER'}
                     </div>
-                    <span
+                    <div style={{ fontSize: '10px', color: '#CBD5E1' }}>
+                      Venta, Reparación y Mantenimiento Dispositivos Electrónicos
+                    </div>
+                  </div>
+
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontSize: '24px', fontWeight: 900, letterSpacing: '1px' }}>FACTURA</div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#E2E8F0', marginTop: '4px' }}>
+                      Factura N° {String(docNum).padStart(6, '0')}
+                    </div>
+                    <div style={{ fontSize: '10px', color: '#CBD5E1', marginTop: '2px' }}>
+                      Fecha: {formatDateTimeLabel(invoiceSale.soldAt)}
+                    </div>
+                    {(data.shopAddress || data.shopPhone) && (
+                      <div style={{ fontSize: '9.5px', color: '#94A3B8', marginTop: '3px' }}>
+                        {data.shopAddress} {data.shopPhone ? `• ${data.shopPhone}` : ''}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ padding: '18px', display: 'flex', flexDirection: 'column', gap: '13px' }}>
+                  <div>
+                    <div style={{ fontSize: '11.5px', fontWeight: 800, letterSpacing: '0.4px', marginBottom: '6px' }}>
+                      DATOS DEL CLIENTE
+                    </div>
+                    <div
                       style={{
-                        fontSize: '12px',
-                        fontWeight: 800,
-                        padding: '5px 10px',
-                        borderRadius: '9px',
-                        background: theme.accentGreenSoft,
-                        color: theme.accentGreenText,
-                        flexShrink: 0,
+                        display: 'grid',
+                        gridTemplateColumns: invoiceSale.buyerCedula ? '1.3fr 1fr' : '1fr',
+                        border: '1px solid #CBD5E1',
+                        borderRadius: '6px',
+                        padding: '8px 10px',
+                        fontSize: '11.5px',
+                        gap: '6px',
                       }}
                     >
-                      VENTA #{docNum}
-                    </span>
-                  </div>
-                  {(data.shopPhone || data.shopAddress) && (
-                    <div style={{ fontSize: '11px', color: theme.textSecondary, marginTop: '7px' }}>
-                      {data.shopPhone ? `Tel: ${data.shopPhone}` : ''}
-                      {data.shopPhone && data.shopAddress ? ' • ' : ''}
-                      {data.shopAddress ? data.shopAddress : ''}
+                      <div><strong>Nombre:</strong> {invoiceSale.buyerName || 'Cliente mostrador'}</div>
+                      {invoiceSale.buyerCedula && <div><strong>Cédula:</strong> {invoiceSale.buyerCedula}</div>}
+                      {invoiceSale.buyerPhone && <div><strong>Teléfono:</strong> {invoiceSale.buyerPhone}</div>}
                     </div>
-                  )}
-                </div>
+                  </div>
 
-                <div>
-                  <div style={{ fontSize: '11px', fontWeight: 800, color: theme.textMuted, marginBottom: '4px' }}>
-                    DATOS DEL COMPRADOR
+                  <div style={{ border: '1px solid #CBD5E1', borderRadius: '8px', overflow: 'hidden' }}>
+                    <div
+                      style={{
+                        backgroundColor: '#0F172A',
+                        color: '#FFFFFF',
+                        display: 'grid',
+                        gridTemplateColumns: '1.8fr 1fr 0.9fr',
+                        padding: '8px 10px',
+                        fontSize: '10.5px',
+                        fontWeight: 800,
+                      }}
+                    >
+                      <span>EQUIPO / PRODUCTO</span>
+                      <span>IMEI / CAT.</span>
+                      <span style={{ textAlign: 'right' }}>TOTAL</span>
+                    </div>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '1.8fr 1fr 0.9fr',
+                        padding: '9px 10px',
+                        fontSize: '11.5px',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <span>
+                        <strong>{invoiceSale.model}</strong>
+                        {invoiceSale.color ? ` / ${invoiceSale.color}` : ''}
+                        {invoiceSale.specs ? ` / ${invoiceSale.specs}` : ''}
+                      </span>
+                      <span style={{ color: '#475569' }}>
+                        {invoiceSale.imei ? `IMEI: ${invoiceSale.imei}` : invoiceSale.category || 'Producto'}
+                      </span>
+                      <span style={{ textAlign: 'right', fontWeight: 800 }}>{formatMoney(priceVal)}</span>
+                    </div>
                   </div>
-                  <div style={{ fontSize: '13px', lineHeight: 1.5 }}>
-                    <div><strong>Cliente:</strong> {invoiceSale.buyerName || 'Cliente mostrador'}</div>
-                    {invoiceSale.buyerPhone && <div><strong>Teléfono:</strong> {invoiceSale.buyerPhone}</div>}
-                  </div>
-                </div>
 
-                <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: '10px' }}>
-                  <div style={{ fontSize: '11px', fontWeight: 800, color: theme.textMuted, marginBottom: '4px' }}>
-                    PRODUCTO VENDIDO
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#1E293B' }}>
+                      Precio: {formatMoney(priceVal)} ({invoiceSale.paymentMethod || 'Pago en efectivo'})
+                    </div>
+                    <div
+                      style={{
+                        backgroundColor: '#0F172A',
+                        color: '#FFFFFF',
+                        padding: '8px 14px',
+                        borderRadius: '6px',
+                        fontSize: '13px',
+                        fontWeight: 800,
+                      }}
+                    >
+                      TOTAL: {formatMoney(priceVal)}
+                    </div>
                   </div>
-                  <div style={{ fontSize: '13px', lineHeight: 1.55 }}>
-                    <div><strong>Categoría:</strong> {invoiceSale.category || 'Producto'}</div>
-                    <div><strong>Producto:</strong> {invoiceSale.model}</div>
-                    {invoiceSale.specs && <div><strong>Detalles:</strong> {invoiceSale.specs}</div>}
-                    {invoiceSale.notes && <div><strong>Notas:</strong> {invoiceSale.notes}</div>}
+
+                  {/* Condiciones de Garantía y Políticas de Venta completas */}
+                  <div style={{ borderTop: '1px solid #CBD5E1', paddingTop: '10px', fontSize: '10px', color: '#334155', lineHeight: 1.45 }}>
+                    <div style={{ fontWeight: 800, color: '#0F172A', marginBottom: '4px' }}>CONDICIONES DE GARANTÍA</div>
+                    <p style={{ margin: '0 0 6px' }}>
+                      El equipo cuenta con una garantía de <strong>({wMonths}) mes(es)</strong> a partir de la fecha de entrega. La garantía cubre únicamente fallas de funcionamiento atribuibles al equipo o a defectos de fábrica, siempre que el dispositivo haya sido utilizado correctamente.
+                    </p>
+                    <div style={{ fontWeight: 800, color: '#0F172A', marginBottom: '3px' }}>
+                      La garantía NO aplica en los siguientes casos:
+                    </div>
+                    <ul style={{ margin: '0 0 8px', paddingLeft: '16px' }}>
+                      {INVOICE_WARRANTY_NO_CASES.map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+
+                    <div style={{ fontWeight: 800, color: '#0F172A', marginBottom: '3px' }}>POLÍTICAS DE VENTA</div>
+                    <ul style={{ margin: '0 0 8px', paddingLeft: '16px' }}>
+                      {INVOICE_SALE_POLICIES.map((pol, idx) => (
+                        <li key={idx}>{pol}</li>
+                      ))}
+                    </ul>
+
+                    <div style={{ color: '#0F172A' }}>
+                      <strong>DECLARACIÓN:</strong> Con mi firma certifico que recibí el equipo descrito anteriormente en buen estado, con sus respectivos accesorios (si aplica), y acepto las condiciones de venta y garantía establecidas en este documento.
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      borderTop: '1px solid #E2E8F0',
+                      paddingTop: '10px',
+                      display: 'grid',
+                      gridTemplateColumns: '1fr 1fr',
+                      gap: '10px',
+                      fontSize: '10px',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 800 }}>CONTACTO Y PAGO</div>
+                      <div>{data.shopSocial || data.shopPhone || 'Duban Taller'}</div>
+                      <div>{data.shopBankInfo || 'Efectivo / Transferencia'}</div>
+                    </div>
+                    <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
+                      <div style={{ borderTop: '1px solid #0F172A', paddingTop: '4px', fontWeight: 800 }}>
+                        FIRMA {data.shopName || 'DUBAN TALLER'}
+                      </div>
+                    </div>
                   </div>
                 </div>
 
                 <div
                   style={{
-                    borderTop: `1px solid ${theme.border}`,
-                    paddingTop: '12px',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    fontSize: '16px',
+                    height: '18px',
+                    background:
+                      'repeating-linear-gradient(135deg, #0B1118 0px, #0B1118 14px, #1E293B 14px, #1E293B 15px)',
                   }}
-                >
-                  <span style={{ fontWeight: 800 }}>Total pagado:</span>
-                  <strong style={{ color: theme.success }}>{formatMoney(priceVal)}</strong>
-                </div>
+                />
               </div>
             </div>
           </div>
@@ -11106,7 +11700,130 @@ export default function App() {
         </div>
       )}
 
-      {/* ================= BARRA INFERIOR DE NAVEGACIÓN ================= */}
+      {/* ================= MODAL MOVIMIENTOS DE PEDIDOS (DENTRO DE PEDIDOS) ================= */}
+      {showOrdersMovementsModal && (
+        <div
+          className="ios-backdrop-enter"
+          onClick={() => setShowOrdersMovementsModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 77,
+            backgroundColor: 'rgba(0, 0, 0, 0.82)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+        >
+          <div
+            className="ios-screen-enter"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '410px',
+              backgroundColor: theme.cardSolid,
+              border: `1.5px solid ${theme.borderStrong}`,
+              borderRadius: '22px',
+              padding: '18px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              maxHeight: '86dvh',
+              overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ fontSize: '16px', fontWeight: 800 }}>Movimientos de pedidos</div>
+                <div style={{ fontSize: '11px', color: theme.textSecondary }}>
+                  {data.orders.length} pedidos registrados en total
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowOrdersMovementsModal(false)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: theme.textSecondary,
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {data.orders.length === 0 ? (
+              <div style={{ fontSize: '13px', color: theme.textMuted, textAlign: 'center', padding: '18px' }}>
+                Aún no hay movimientos de pedidos registrados.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {data.orders.map((ord) => {
+                  const stMeta = ORDER_STATUSES.find((s) => s.id === ord.status) || ORDER_STATUSES[0];
+                  return (
+                    <div
+                      key={ord.id}
+                      onClick={() => {
+                        setShowOrdersMovementsModal(false);
+                        setSelectedOrderDetail(ord);
+                      }}
+                      style={{
+                        backgroundColor: theme.cardSubtle,
+                        border: `1px solid ${theme.border}`,
+                        borderRadius: '13px',
+                        padding: '11px 12px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '8px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '13.5px', fontWeight: 800 }}>
+                          {ord.quantity > 1 ? `(${ord.quantity}x) ` : ''}
+                          {ord.itemName}
+                        </div>
+                        <div style={{ fontSize: '11px', color: theme.textSecondary, marginTop: '2px' }}>
+                          {isOwner && ord.supplier ? `Proveedor: ${ord.supplier} • ` : ''}
+                          {ord.clientRef ? `Cliente: ${ord.clientRef} • ` : ''}
+                          {formatDateTimeLabel(ord.createdAt)}
+                        </div>
+                      </div>
+
+                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                        <span
+                          style={{
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            backgroundColor: stMeta.bg,
+                            color: stMeta.color,
+                            display: 'inline-block',
+                          }}
+                        >
+                          {stMeta.label}
+                        </span>
+                        {isOwner && Number(ord.totalCost) > 0 && (
+                          <div style={{ fontSize: '12px', fontWeight: 800, color: theme.warning, marginTop: '4px' }}>
+                            {renderMoney(ord.totalCost)}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ================= BARRA INFERIOR DE NAVEGACIÓN (TALLER, PEDIDOS, PRODUCTOS + '+') ================= */}
       <nav
         style={{
           position: 'fixed',
@@ -11125,7 +11842,7 @@ export default function App() {
             maxWidth: '480px',
             margin: '0 auto',
             display: 'grid',
-            gridTemplateColumns: isOwner ? 'repeat(4, 1fr) 74px' : 'repeat(3, 1fr) 74px',
+            gridTemplateColumns: 'repeat(3, 1fr) 74px',
             alignItems: 'center',
             gap: '2px',
             position: 'relative',
@@ -11135,7 +11852,6 @@ export default function App() {
             {
               id: 'reparaciones',
               label: 'Taller',
-              ownerOnly: false,
               icon: (
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
@@ -11145,7 +11861,6 @@ export default function App() {
             {
               id: 'pedidos',
               label: 'Pedidos',
-              ownerOnly: false,
               icon: (
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
@@ -11157,7 +11872,6 @@ export default function App() {
             {
               id: 'celulares',
               label: 'Productos',
-              ownerOnly: false,
               icon: (
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <rect x="6" y="2" width="12" height="20" rx="2.5" />
@@ -11165,47 +11879,33 @@ export default function App() {
                 </svg>
               ),
             },
-            {
-              id: 'estadisticas',
-              label: 'Estadíst.',
-              ownerOnly: true,
-              icon: (
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <line x1="18" y1="20" x2="18" y2="10" />
-                  <line x1="12" y1="20" x2="12" y2="4" />
-                  <line x1="6" y1="20" x2="6" y2="14" />
-                </svg>
-              ),
-            },
-          ]
-            .filter((tab) => !tab.ownerOnly || isOwner)
-            .map((tab) => {
-              const active =
-                activeTab === tab.id || (tab.id === 'reparaciones' && activeTab === 'movimientos');
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    padding: '6px 2px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: '4px',
-                    color: active ? theme.accentGreenText : theme.textMuted,
-                    fontSize: '10px',
-                    fontWeight: active ? 700 : 500,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {tab.icon}
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
+          ].map((tab) => {
+            const active =
+              activeTab === tab.id || (tab.id === 'reparaciones' && activeTab === 'movimientos');
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: '6px 2px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '4px',
+                  color: active ? theme.accentGreenText : theme.textMuted,
+                  fontSize: '10px',
+                  fontWeight: active ? 700 : 500,
+                  cursor: 'pointer',
+                }}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
 
           {/* Botón "+" doble de grande sobresaliendo en la parte inferior derecha */}
           <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', position: 'relative' }}>
