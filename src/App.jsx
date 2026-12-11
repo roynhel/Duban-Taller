@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-const APP_VERSION = 'v1.3.6';
+const APP_VERSION = 'v1.3.7';
 const STORAGE_KEY = 'dubante_celulares_persistent_data';
 const SYNC_ROW_ID = 'duban_taller_main_state';
 const ROLE_PREF_KEY = 'duban_taller_selected_role';
@@ -618,6 +618,14 @@ const INITIAL_TRAY_OPTIONS = [
   { id: 'sin_tapa', label: 'Sin tapa / sin accesorios' },
 ];
 
+const INITIAL_PRODUCT_CATEGORIES = [
+  'Celular',
+  'Scooter',
+  'Aire acondicionado',
+  'Bafle',
+  'Otro',
+];
+
 const HERO_KPI_OPTIONS = [
   { id: 'pendingBalance', label: 'Saldo por cobrar' },
   { id: 'deliveredCount', label: 'Arreglos entregados' },
@@ -645,6 +653,8 @@ const DEFAULT_DATA = {
   phoneSales: [],
   suppliers: INITIAL_SUPPLIERS,
   trayOptions: INITIAL_TRAY_OPTIONS,
+  productCategories: INITIAL_PRODUCT_CATEGORIES,
+  showBrandPicker: false,
   heroSlots: ['pendingBalance', 'deliveredCount'],
   deviceCatalog: INITIAL_DEVICE_CATALOG,
   partPresets: INITIAL_PART_PRESETS,
@@ -1696,6 +1706,19 @@ const formatDateTimeLabel = (isoStr) => {
   return `${datePart} • ${timePart}`;
 };
 
+const buildWhatsAppLink = (rawPhone, messageText) => {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits || digits.length < 7) return null;
+  let normalized = digits;
+  if (normalized.length === 10 && normalized.startsWith('3')) {
+    normalized = `57${normalized}`;
+  } else if (normalized.length === 10 && !normalized.startsWith('57')) {
+    normalized = `57${normalized}`;
+  }
+  const encoded = encodeURIComponent(messageText || '');
+  return `https://wa.me/${normalized}?text=${encoded}`;
+};
+
 const normalizeStoredData = (parsed) => {
   const cleanedRepairs = purgeExpiredDeliveredRepairs(
     Array.isArray(parsed?.repairs) ? parsed.repairs : []
@@ -1723,6 +1746,11 @@ const normalizeStoredData = (parsed) => {
       ? parsed.trayOptions
       : INITIAL_TRAY_OPTIONS;
 
+  const prodCats =
+    Array.isArray(parsed?.productCategories) && parsed.productCategories.length > 0
+      ? parsed.productCategories
+      : INITIAL_PRODUCT_CATEGORIES;
+
   const resolvedShopLogo =
     !parsed?.shopLogo || parsed.shopLogo === '/logo-duban.png'
       ? '/logotipo%20duban.jpg'
@@ -1743,6 +1771,8 @@ const normalizeStoredData = (parsed) => {
         ? parsed.suppliers
         : INITIAL_SUPPLIERS,
     trayOptions: trayOpts,
+    productCategories: prodCats,
+    showBrandPicker: Boolean(parsed?.showBrandPicker),
     heroSlots: slots,
     deviceCatalog: catalog,
     partPresets:
@@ -1801,6 +1831,29 @@ export default function App() {
   const actorLabel = useMemo(
     () => getActorLabel(sessionUser, selectedRoleMode),
     [sessionUser, selectedRoleMode]
+  );
+
+  const canModifyRecord = useCallback(
+    (record) => {
+      if (isOwner) return true;
+      if (!record || !sessionUser) return false;
+      const currentUsername = sanitizeUsernameInput(sessionUser.username);
+      if (record.createdByUsername && sanitizeUsernameInput(record.createdByUsername) === currentUsername) {
+        return true;
+      }
+      if (record.soldByUsername && sanitizeUsernameInput(record.soldByUsername) === currentUsername) {
+        return true;
+      }
+      const creatorStr = String(record.createdBy || record.soldBy || '').toLowerCase();
+      if (currentUsername && creatorStr.includes(`(${currentUsername})`)) {
+        return true;
+      }
+      if (record.createdBy && record.createdBy === actorLabel) {
+        return true;
+      }
+      return false;
+    },
+    [isOwner, sessionUser, actorLabel]
   );
 
   const [data, setData] = useState(() => {
@@ -2218,6 +2271,10 @@ export default function App() {
     }
   };
 
+  // Buscador rápido con lupa en pantalla principal de Taller
+  const [homeSearchOpen, setHomeSearchOpen] = useState(false);
+  const [homeSearchQuery, setHomeSearchQuery] = useState('');
+
   // Filtros avanzados en Todos los movimientos
   const [movSearch, setMovSearch] = useState('');
   const [movCategoryFilter, setMovCategoryFilter] = useState('todos');
@@ -2264,8 +2321,9 @@ export default function App() {
   const [orderFilter, setOrderFilter] = useState('todos');
   const [orderToDelete, setOrderToDelete] = useState(null);
 
-  // Agrupación de pedidos y detalle
+  // Agrupación, detalle y edición de pedidos
   const [selectedOrderDetail, setSelectedOrderDetail] = useState(null);
+  const [editingOrderId, setEditingOrderId] = useState(null);
   const [groupSelectMode, setGroupSelectMode] = useState(false);
   const [selectedOrderIdsForGroup, setSelectedOrderIdsForGroup] = useState([]);
   const [groupedOrdersSummaryModal, setGroupedOrdersSummaryModal] = useState(null);
@@ -2287,7 +2345,8 @@ export default function App() {
   const [wishFormError, setWishFormError] = useState('');
   const [wishToDelete, setWishToDelete] = useState(null);
 
-  // Celulares en venta
+  // Productos / Celulares en venta + detalle, edición y factura de ventas
+  const [productCategoryInput, setProductCategoryInput] = useState('Celular');
   const [phoneModelInput, setPhoneModelInput] = useState('');
   const [phoneSpecsInput, setPhoneSpecsInput] = useState('');
   const [phoneCostInput, setPhoneCostInput] = useState('');
@@ -2299,6 +2358,17 @@ export default function App() {
   const [sellBuyerName, setSellBuyerName] = useState('');
   const [sellFinalPrice, setSellFinalPrice] = useState('');
   const [phoneToDelete, setPhoneToDelete] = useState(null);
+  const [selectedSaleDetail, setSelectedSaleDetail] = useState(null);
+  const [editingSaleId, setEditingSaleId] = useState(null);
+  const [editSaleModel, setEditSaleModel] = useState('');
+  const [editSaleCategory, setEditSaleCategory] = useState('Celular');
+  const [editSaleSpecs, setEditSaleSpecs] = useState('');
+  const [editSaleBuyer, setEditSaleBuyer] = useState('');
+  const [editSaleBuyerPhone, setEditSaleBuyerPhone] = useState('');
+  const [editSalePrice, setEditSalePrice] = useState('');
+  const [saleToDelete, setSaleToDelete] = useState(null);
+  const [invoiceSale, setInvoiceSale] = useState(null);
+  const [cfgNewProductCat, setCfgNewProductCat] = useState('');
 
   // Estadísticas (solo dueño)
   const [statsPeriod, setStatsPeriod] = useState('hoy');
@@ -2979,10 +3049,11 @@ export default function App() {
     });
 
     data.phoneSales.forEach((sale) => {
+      const catTag = sale.category ? `${sale.category}: ` : '';
       items.push({
         uid: `sale-${sale.id}`,
         kind: 'venta_celular',
-        title: `Venta celular: ${sale.model}`,
+        title: `Venta ${catTag}${sale.model}`,
         subtitle: sale.buyerName ? `Comprador: ${sale.buyerName}` : 'Venta directa en taller',
         amount: Number(sale.salePrice) || 0,
         total: Number(sale.salePrice) || 0,
@@ -3019,6 +3090,21 @@ export default function App() {
       return new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime();
     });
   }, [data.repairs, data.phoneSales, data.orders, isOwner]);
+
+  const homeFilteredMovements = useMemo(() => {
+    const q = homeSearchQuery.trim().toLowerCase();
+    if (!q) return unifiedMovements;
+    return unifiedMovements.filter((item) => {
+      const extra = item.rawRepair
+        ? `${item.rawRepair.clientPhone || ''} ${item.rawRepair.clientAddress || ''} ${item.rawRepair.notes || ''} ${item.rawRepair.receivedState || ''}`
+        : item.rawSale
+        ? `${item.rawSale.category || ''} ${item.rawSale.specs || ''} ${item.rawSale.buyerPhone || ''} ${item.rawSale.notes || ''}`
+        : item.rawOrder
+        ? `${item.rawOrder.clientRef || ''} ${item.rawOrder.notes || ''}`
+        : '';
+      return `${item.title} ${item.subtitle} ${extra}`.toLowerCase().includes(q);
+    });
+  }, [unifiedMovements, homeSearchQuery]);
 
   // --- Estadísticas por rango (solo dueño) ---
   const periodStats = useMemo(() => {
@@ -3079,6 +3165,33 @@ export default function App() {
 
     const topWorks = Object.entries(workBreakdown).sort((a, b) => b[1] - a[1]);
 
+    const fmtShortDate = (dObj) =>
+      dObj.toLocaleDateString('es-CO', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      });
+    const fmtMonthName = (dObj) =>
+      dObj.toLocaleDateString('es-CO', {
+        month: 'long',
+        year: 'numeric',
+      });
+
+    let rangeDescription = '';
+    if (statsPeriod === 'hoy') {
+      rangeDescription = `Hoy • ${fmtShortDate(now)}`;
+    } else if (statsPeriod === 'semana') {
+      const weekStartObj = new Date(startOfWeek);
+      rangeDescription = `Últimos 7 días • Del ${fmtShortDate(weekStartObj)} al ${fmtShortDate(now)}`;
+    } else if (statsPeriod === 'mes') {
+      const monthStartObj = new Date(now.getFullYear(), now.getMonth(), 1);
+      const capMonth = fmtMonthName(now);
+      rangeDescription = `${capMonth.charAt(0).toUpperCase() + capMonth.slice(1)} • Desde ${fmtShortDate(monthStartObj)} al ${fmtShortDate(now)}`;
+    } else {
+      const yearNum = now.getFullYear();
+      rangeDescription = `Acumulado anual ${yearNum} • Todo el historial activo`;
+    }
+
     return {
       incomeInPeriod,
       phoneSalesIncomeInPeriod,
@@ -3086,6 +3199,7 @@ export default function App() {
       repairsCountInPeriod,
       deliveredInPeriod,
       topWorks,
+      rangeDescription,
     };
   }, [data.repairs, data.phoneSales, statsPeriod, currentDayKey]);
 
@@ -3298,6 +3412,7 @@ export default function App() {
         notes: repNotes.trim(),
         createdAt: nowIso,
         createdBy: actorLabel,
+        createdByUsername: sessionUser?.username || '',
         payments: depositNum > 0 ? [{ id: Date.now().toString(), amount: depositNum, date: nowIso }] : [],
       };
 
@@ -3387,7 +3502,7 @@ export default function App() {
   };
 
   const confirmDeleteRepair = () => {
-    if (!repairToDelete || !isOwner) return;
+    if (!repairToDelete || !canModifyRecord(repairToDelete)) return;
     setData((prev) => ({
       ...prev,
       repairs: prev.repairs.filter((r) => r.id !== repairToDelete.id),
@@ -3397,18 +3512,64 @@ export default function App() {
     showToast('Registro eliminado');
   };
 
-  // --- Apartado Realizar Pedido (solo costo total) ---
+  // --- Apartado Realizar Pedido (crear o editar sin mostrar proveedor al trabajador) ---
+  const startEditPurchaseOrder = (ord) => {
+    setEditingOrderId(ord.id);
+    setOrderItemName(ord.itemName || '');
+    setOrderClientRef(ord.clientRef || '');
+    setOrderSupplier(isOwner ? ord.supplier || '' : '');
+    setOrderQuantity(String(ord.quantity || 1));
+    setOrderCost(ord.totalCost ? Number(ord.totalCost).toLocaleString('es-CO') : '');
+    setOrderNotes(ord.notes || '');
+    setOrderFormError('');
+    setSelectedOrderDetail(null);
+  };
+
+  const cancelEditPurchaseOrder = () => {
+    setEditingOrderId(null);
+    setOrderItemName('');
+    setOrderClientRef('');
+    setOrderSupplier('');
+    setOrderQuantity('1');
+    setOrderCost('');
+    setOrderNotes('');
+    setOrderFormError('');
+  };
+
   const handleAddPurchaseOrder = (e) => {
     e.preventDefault();
     setOrderFormError('');
 
     if (!orderItemName.trim()) {
-      setOrderFormError('Escribe o selecciona el repuesto o celular que vas a pedir.');
+      setOrderFormError('Escribe o selecciona el repuesto o producto que vas a pedir.');
       return;
     }
 
     const qty = Math.max(1, Number(orderQuantity) || 1);
     const totalCost = parseMoneyInput(orderCost);
+
+    if (editingOrderId) {
+      setData((prev) => ({
+        ...prev,
+        orders: prev.orders.map((o) => {
+          if (o.id !== editingOrderId) return o;
+          return {
+            ...o,
+            itemName: orderItemName.trim(),
+            clientRef: orderClientRef.trim(),
+            // Si edita el trabajador, se conserva intacto el proveedor original del administrador sin mostrarlo
+            supplier: isOwner ? orderSupplier.trim() : o.supplier || '',
+            quantity: qty,
+            totalCost,
+            notes: orderNotes.trim(),
+            updatedBy: actorLabel,
+          };
+        }),
+      }));
+      cancelEditPurchaseOrder();
+      showToast('Pedido actualizado');
+      return;
+    }
 
     const newOrder = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -3421,6 +3582,7 @@ export default function App() {
       notes: orderNotes.trim(),
       createdAt: new Date().toISOString(),
       createdBy: actorLabel,
+      createdByUsername: sessionUser?.username || '',
     };
 
     setData((prev) => ({
@@ -3466,38 +3628,26 @@ export default function App() {
       : [];
     const combinedSupplier = suppliersSet.join(' / ');
 
-    const lines = [
-      `*LISTA DE PEDIDO — ${data.shopName || 'Dubante de celulares'}*`,
-      isOwner && combinedSupplier ? `Proveedor: ${combinedSupplier}` : null,
-      ...selectedList.map((o, i) => {
-        const qtyTag = Number(o.quantity) > 1 ? `${o.quantity}# ` : '';
-        const refTag = o.clientRef ? ` (${o.clientRef})` : '';
-        const costTag = Number(o.totalCost) > 0 ? ` — ${formatMoney(o.totalCost)}` : '';
-        return `${i + 1}. ${qtyTag}${o.itemName}${refTag}${costTag}`;
-      }),
-      totalCostSum > 0 ? `Costo total: ${formatMoney(totalCostSum)}` : null,
-    ].filter(Boolean);
-
-    const formattedText = lines.join('\n');
+    const formattedText = selectedList
+      .map((o) => {
+        const qtyPrefix = Number(o.quantity) > 1 ? `${o.quantity}x ` : '';
+        const noteExtra = o.notes ? ` (${o.notes})` : '';
+        return `- ${qtyPrefix}${o.itemName}${noteExtra}`;
+      })
+      .join('\n');
 
     if (mergeIntoSingleCard) {
       const mergedTitle = selectedList
         .map((o) => `${Number(o.quantity) > 1 ? `${o.quantity}x ` : ''}${o.itemName}`)
-        .join(' + ');
+        .join(' / ');
       const mergedNotes = selectedList
-        .map((o) => {
-          const parts = [
-            `${Number(o.quantity) > 1 ? `${o.quantity}x ` : ''}${o.itemName}`,
-            o.clientRef ? `Cliente: ${o.clientRef}` : '',
-            o.notes || '',
-          ].filter(Boolean);
-          return parts.join(' - ');
-        })
-        .join(' | ');
+        .map((o) => o.notes || '')
+        .filter(Boolean)
+        .join(' • ');
 
       const consolidatedOrder = {
         id: `${Date.now()}-grp`,
-        itemName: `Pedido agrupado (${selectedList.length} ítems): ${mergedTitle}`,
+        itemName: mergedTitle,
         clientRef: selectedList
           .map((o) => o.clientRef)
           .filter(Boolean)
@@ -3510,6 +3660,7 @@ export default function App() {
         groupedItems: selectedList,
         createdAt: new Date().toISOString(),
         createdBy: actorLabel,
+        createdByUsername: sessionUser?.username || '',
       };
 
       setData((prev) => ({
@@ -3534,7 +3685,7 @@ export default function App() {
   };
 
   const confirmDeleteOrder = () => {
-    if (!orderToDelete || !isOwner) return;
+    if (!orderToDelete || !canModifyRecord(orderToDelete)) return;
     setData((prev) => ({
       ...prev,
       orders: prev.orders.filter((o) => o.id !== orderToDelete.id),
@@ -3648,26 +3799,28 @@ export default function App() {
     showToast('Deseo eliminado');
   };
 
-  // --- Apartado Celulares (Inventario y Venta) ---
+  // --- Apartado Productos (Celulares, Scooters, Aires, Bafles, etc.) ---
   const handleAddPhoneToStock = (e) => {
     e.preventDefault();
     setPhoneFormError('');
 
     if (!phoneModelInput.trim()) {
-      setPhoneFormError('Escribe o selecciona el modelo del celular.');
+      setPhoneFormError('Escribe o selecciona el producto o modelo.');
       return;
     }
 
     const salePrice = parseMoneyInput(phoneSalePriceInput);
     if (!salePrice || salePrice <= 0) {
-      setPhoneFormError('Escribe el precio de venta del celular.');
+      setPhoneFormError('Escribe el precio de venta del producto.');
       return;
     }
 
     const costPrice = parseMoneyInput(phoneCostInput);
+    const chosenCat = (productCategoryInput || 'Celular').trim();
 
     const newPhone = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      category: chosenCat,
       model: phoneModelInput.trim(),
       specs: phoneSpecsInput.trim(),
       costPrice,
@@ -3676,6 +3829,7 @@ export default function App() {
       status: 'disponible',
       createdAt: new Date().toISOString(),
       createdBy: actorLabel,
+      createdByUsername: sessionUser?.username || '',
       soldAt: null,
       buyerName: '',
     };
@@ -3690,7 +3844,7 @@ export default function App() {
     setPhoneCostInput('');
     setPhoneSalePriceInput('');
     setPhoneNotesInput('');
-    showToast('Celular agregado al inventario');
+    showToast('Producto agregado al inventario');
   };
 
   const openSellPhoneModal = (phone) => {
@@ -3706,21 +3860,29 @@ export default function App() {
     const finalPrice = parseMoneyInput(sellFinalPrice) || Number(phoneToSell.salePrice) || 0;
     const nowIso = new Date().toISOString();
     const buyer = sellBuyerName.trim();
+    const saleOrderNum = data.nextOrderNumber || 1001;
 
     const saleRecord = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      orderNumber: saleOrderNum,
       phoneId: phoneToSell.id,
+      category: phoneToSell.category || 'Celular',
       model: phoneToSell.model,
       specs: phoneToSell.specs || '',
+      notes: phoneToSell.notes || '',
       salePrice: finalPrice,
       costPrice: Number(phoneToSell.costPrice) || 0,
       buyerName: buyer,
       soldAt: nowIso,
       soldBy: actorLabel,
+      createdBy: actorLabel,
+      createdByUsername: sessionUser?.username || '',
+      soldByUsername: sessionUser?.username || '',
     };
 
     setData((prev) => ({
       ...prev,
+      nextOrderNumber: saleOrderNum + 1,
       phones: prev.phones.map((p) =>
         p.id === phoneToSell.id
           ? {
@@ -3729,6 +3891,8 @@ export default function App() {
               salePrice: finalPrice,
               buyerName: buyer,
               soldAt: nowIso,
+              soldBy: actorLabel,
+              soldByUsername: sessionUser?.username || '',
             }
           : p
       ),
@@ -3739,14 +3903,88 @@ export default function App() {
     showToast(`¡Vendido! ${phoneToSell.model} por ${formatMoney(finalPrice)}`);
   };
 
+  const openEditSaleModal = (sale) => {
+    setEditingSaleId(sale.id);
+    setEditSaleCategory(sale.category || 'Celular');
+    setEditSaleModel(sale.model || '');
+    setEditSaleSpecs(sale.specs || '');
+    setEditSaleBuyer(sale.buyerName || '');
+    setEditSaleBuyerPhone(sale.buyerPhone || '');
+    setEditSalePrice(Number(sale.salePrice || 0).toLocaleString('es-CO'));
+    setSelectedSaleDetail(null);
+  };
+
+  const handleSaveEditedSale = (e) => {
+    e.preventDefault();
+    if (!editingSaleId || !editSaleModel.trim()) return;
+    const updatedPrice = parseMoneyInput(editSalePrice);
+    if (!updatedPrice || updatedPrice <= 0) return;
+
+    const targetSale = data.phoneSales.find((s) => s.id === editingSaleId);
+    if (!targetSale || !canModifyRecord(targetSale)) return;
+
+    setData((prev) => ({
+      ...prev,
+      phoneSales: prev.phoneSales.map((s) =>
+        s.id === editingSaleId
+          ? {
+              ...s,
+              category: editSaleCategory || s.category || 'Celular',
+              model: editSaleModel.trim(),
+              specs: editSaleSpecs.trim(),
+              buyerName: editSaleBuyer.trim(),
+              buyerPhone: editSaleBuyerPhone.trim(),
+              salePrice: updatedPrice,
+              updatedBy: actorLabel,
+            }
+          : s
+      ),
+      phones: targetSale.phoneId
+        ? prev.phones.map((p) =>
+            p.id === targetSale.phoneId
+              ? {
+                  ...p,
+                  category: editSaleCategory || p.category || 'Celular',
+                  model: editSaleModel.trim(),
+                  specs: editSaleSpecs.trim(),
+                  buyerName: editSaleBuyer.trim(),
+                  salePrice: updatedPrice,
+                }
+              : p
+          )
+        : prev.phones,
+    }));
+
+    setEditingSaleId(null);
+    showToast('Venta actualizada');
+  };
+
+  const confirmDeleteSale = () => {
+    if (!saleToDelete || !canModifyRecord(saleToDelete)) return;
+    setData((prev) => ({
+      ...prev,
+      phoneSales: prev.phoneSales.filter((s) => s.id !== saleToDelete.id),
+      phones: saleToDelete.phoneId
+        ? prev.phones.map((p) =>
+            p.id === saleToDelete.phoneId
+              ? { ...p, status: 'disponible', soldAt: null, buyerName: '' }
+              : p
+          )
+        : prev.phones,
+    }));
+    if (selectedSaleDetail?.id === saleToDelete.id) setSelectedSaleDetail(null);
+    setSaleToDelete(null);
+    showToast('Venta eliminada');
+  };
+
   const confirmDeletePhone = () => {
-    if (!phoneToDelete || !isOwner) return;
+    if (!phoneToDelete || !canModifyRecord(phoneToDelete)) return;
     setData((prev) => ({
       ...prev,
       phones: prev.phones.filter((p) => p.id !== phoneToDelete.id),
     }));
     setPhoneToDelete(null);
-    showToast('Celular eliminado del inventario');
+    showToast('Producto eliminado del inventario');
   };
 
   // --- Descargar PDF tipo Factura ---
@@ -3940,6 +4178,189 @@ export default function App() {
     });
 
     const fileName = `Factura-DubanTaller-Orden-${rep.orderNumber}.pdf`;
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+
+    try {
+      const file = new File([blob], fileName, { type: 'application/pdf' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: fileName });
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  // --- Descargar PDF tipo Factura para Venta de Producto ---
+  const handleDownloadSaleInvoicePDF = async (sale) => {
+    if (!sale) return;
+    const sanitizeAscii = (str) =>
+      String(str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^\x20-\x7E]/g, ' ')
+        .replace(/\\/g, '\\\\')
+        .replace(/\(/g, '\\(')
+        .replace(/\)/g, '\\)');
+
+    const priceVal = Number(sale.salePrice) || 0;
+    const docNum = sale.orderNumber || String(sale.id || '').slice(-4);
+
+    const lines = [
+      { text: `${data.shopName || 'DUBANTE DE CELULARES'} - FACTURA DE VENTA`, bold: true, size: 14 },
+      {
+        text: `Comprobante #${docNum} | Fecha: ${formatDateTimeLabel(sale.soldAt)}`,
+        bold: false,
+        size: 9.5,
+      },
+      data.shopPhone || data.shopAddress
+        ? {
+            text: `${data.shopPhone ? `Tel: ${data.shopPhone}  ` : ''}${data.shopAddress ? `Dir: ${data.shopAddress}` : ''}`,
+            bold: false,
+            size: 9,
+          }
+        : null,
+      { text: '--------------------------------------------------------------------------', bold: false, size: 9 },
+      { text: 'DATOS DEL COMPRADOR', bold: true, size: 11 },
+      { text: `Cliente / Comprador: ${sale.buyerName || 'Cliente mostrador'}`, bold: false, size: 10 },
+      sale.buyerPhone ? { text: `Telefono: ${sale.buyerPhone}`, bold: false, size: 10 } : null,
+      { text: ' ', bold: false, size: 7 },
+      { text: 'DETALLE DEL PRODUCTO VENDIDO', bold: true, size: 11 },
+      { text: `Tipo de producto: ${sale.category || 'Producto'}`, bold: false, size: 10 },
+      { text: `Producto / Modelo: ${sale.model}`, bold: true, size: 10.5 },
+      sale.specs ? { text: `Especificaciones / Estado: ${sale.specs}`, bold: false, size: 10 } : null,
+      sale.notes ? { text: `Notas: ${sale.notes}`, bold: false, size: 9.5 } : null,
+      { text: ' ', bold: false, size: 8 },
+      { text: 'RESUMEN DE PAGO (COP)', bold: true, size: 11 },
+      { text: `TOTAL PAGADO: ${formatMoney(priceVal)}`, bold: true, size: 12.5 },
+      { text: 'Estado: PAGADO EN SU TOTALIDAD', bold: false, size: 10 },
+      { text: ' ', bold: false, size: 10 },
+      { text: 'Gracias por su compra en Duban Taller.', bold: false, size: 9 },
+    ].filter(Boolean);
+
+    const loadLogoJpegBytes = () =>
+      new Promise((resolve) => {
+        const candidates = [
+          (data.shopLogo || '').trim(),
+          '/logotipo%20duban.jpg',
+          '/logotipo duban.jpg',
+          '/logo-duban.png',
+          '/logo-duban.jpg',
+        ].filter((v, idx, arr) => v && arr.indexOf(v) === idx);
+
+        const tryIdx = (i) => {
+          if (i >= candidates.length) {
+            resolve(null);
+            return;
+          }
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => {
+            try {
+              const canvas = document.createElement('canvas');
+              canvas.width = 160;
+              canvas.height = 160;
+              const ctx = canvas.getContext('2d');
+              ctx.fillStyle = '#0B192C';
+              ctx.fillRect(0, 0, 160, 160);
+              ctx.drawImage(img, 0, 0, 160, 160);
+              const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+              const b64 = dataUrl.split(',')[1];
+              const binStr = atob(b64);
+              const arr = new Uint8Array(binStr.length);
+              for (let k = 0; k < binStr.length; k += 1) arr[k] = binStr.charCodeAt(k);
+              resolve({ bytes: arr, width: 160, height: 160 });
+            } catch {
+              tryIdx(i + 1);
+            }
+          };
+          img.onerror = () => tryIdx(i + 1);
+          img.src = candidates[i];
+        };
+        tryIdx(0);
+      });
+
+    const logoJpeg = await loadLogoJpegBytes();
+    const ops = [];
+    if (logoJpeg) {
+      ops.push('q 48 0 0 48 42 768 cm /Im1 Do Q');
+    }
+
+    let cursorY = 798;
+    lines.forEach((item, idx) => {
+      const fontTag = item.bold ? '/F2' : '/F1';
+      const safe = sanitizeAscii(item.text);
+      const startX = logoJpeg && idx < 3 ? 102 : 42;
+      ops.push(`BT ${fontTag} ${item.size} Tf ${startX} ${cursorY} Td (${safe}) Tj ET`);
+      cursorY -= item.size + 6;
+    });
+
+    const streamData = ops.join('\n');
+    const encoder = new TextEncoder();
+    const chunks = [];
+    const offsets = [0];
+    let byteCursor = 0;
+
+    const pushStr = (s) => {
+      const b = encoder.encode(s);
+      chunks.push(b);
+      byteCursor += b.length;
+    };
+    const pushRaw = (u8) => {
+      chunks.push(u8);
+      byteCursor += u8.length;
+    };
+
+    pushStr('%PDF-1.4\n');
+    offsets[1] = byteCursor;
+    pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+    offsets[2] = byteCursor;
+    pushStr('2 0 obj\n<< /Type /Pages /Kids [5 0 R] /Count 1 >>\nendobj\n');
+    offsets[3] = byteCursor;
+    pushStr('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
+    offsets[4] = byteCursor;
+    pushStr('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n');
+    offsets[5] = byteCursor;
+    const xObjRes = logoJpeg ? ' /XObject << /Im1 7 0 R >>' : '';
+    pushStr(
+      `5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xObjRes} >> /Contents 6 0 R >>\nendobj\n`
+    );
+    offsets[6] = byteCursor;
+    pushStr(`6 0 obj\n<< /Length ${streamData.length} >>\nstream\n${streamData}\nendstream\nendobj\n`);
+    if (logoJpeg) {
+      offsets[7] = byteCursor;
+      pushStr(
+        `7 0 obj\n<< /Type /XObject /Subtype /Image /Width ${logoJpeg.width} /Height ${logoJpeg.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${logoJpeg.bytes.length} >>\nstream\n`
+      );
+      pushRaw(logoJpeg.bytes);
+      pushStr('\nendstream\nendobj\n');
+    }
+
+    const totalObjs = logoJpeg ? 8 : 7;
+    const xrefPos = byteCursor;
+    pushStr(`xref\n0 ${totalObjs}\n0000000000 65535 f \n`);
+    for (let id = 1; id < totalObjs; id += 1) {
+      pushStr(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
+    }
+    pushStr(`trailer\n<< /Size ${totalObjs} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`);
+
+    const bytes = new Uint8Array(byteCursor);
+    let pos = 0;
+    chunks.forEach((c) => {
+      bytes.set(c, pos);
+      pos += c.length;
+    });
+
+    const fileName = `Factura-Venta-DubanTaller-${docNum}.pdf`;
     const blob = new Blob([bytes], { type: 'application/pdf' });
 
     try {
@@ -4488,7 +4909,7 @@ export default function App() {
               { id: 'movimientos', label: 'Todos los movimientos', ownerOnly: false },
               { id: 'pedidos', label: 'Realizar pedido (Ahora / China)', ownerOnly: false },
               { id: 'deseos', label: `Lista de deseos (${data.wishes.length})`, ownerOnly: true },
-              { id: 'celulares', label: 'Celulares en venta', ownerOnly: false },
+              { id: 'celulares', label: 'Productos en venta', ownerOnly: false },
               { id: 'estadisticas', label: 'Estadísticas', ownerOnly: true },
               {
                 id: 'config',
@@ -4668,62 +5089,93 @@ export default function App() {
         {/* ================= PESTAÑA 1: TALLER (PRINCIPAL) ================= */}
         {activeTab === 'reparaciones' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            {/* Cuadro Principal Hero */}
+            {/* Cuadro Principal Hero: Administrador ve Ingresos hoy + 2 indicadores; Trabajador ve solo sus 2 indicadores */}
             <section
               style={{
                 background: theme.heroCard,
                 border: `1.5px solid ${theme.heroBorder}`,
                 borderRadius: '20px',
-                padding: '18px',
+                padding: isOwner ? '18px' : '15px',
                 boxShadow: theme.heroShadow,
                 transition: `all 0.3s ${iosEase}`,
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                <span
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    letterSpacing: '0.8px',
-                    color: theme.heroLabel,
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  Ingresos / Abonos de hoy
-                </span>
-                <span
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    color: '#E0F2FE',
-                    backgroundColor: 'rgba(56, 189, 248, 0.24)',
-                    border: '1px solid rgba(125, 211, 252, 0.45)',
-                    padding: '4px 10px',
-                    borderRadius: '999px',
-                  }}
-                >
-                  {summaryMetrics.activeRepairsCount} en taller
-                </span>
-              </div>
+              {isOwner ? (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        letterSpacing: '0.8px',
+                        color: theme.heroLabel,
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      Ingresos / Abonos de hoy
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        color: '#E0F2FE',
+                        backgroundColor: 'rgba(56, 189, 248, 0.24)',
+                        border: '1px solid rgba(125, 211, 252, 0.45)',
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                      }}
+                    >
+                      {summaryMetrics.activeRepairsCount} en taller
+                    </span>
+                  </div>
 
-              <div style={{ marginBottom: '14px' }}>
-                {hideAmounts ? (
-                  <span style={{ fontSize: '30px', fontWeight: 800, color: '#FFFFFF' }}>••••••</span>
-                ) : (
+                  <div style={{ marginBottom: '14px' }}>
+                    {hideAmounts ? (
+                      <span style={{ fontSize: '30px', fontWeight: 800, color: '#FFFFFF' }}>••••••</span>
+                    ) : (
+                      <span
+                        key={`hero-amt-${isDark ? 'dark' : 'light'}`}
+                        style={{
+                          fontSize: '30px',
+                          fontWeight: 800,
+                          letterSpacing: '-0.8px',
+                          color: '#FFFFFF',
+                          transition: `color 0.25s ${iosEase}`,
+                        }}
+                      >
+                        {formatMoney(summaryMetrics.todayCollected)}
+                      </span>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                   <span
-                    key={`hero-amt-${isDark ? 'dark' : 'light'}`}
                     style={{
-                      fontSize: '30px',
-                      fontWeight: 800,
-                      letterSpacing: '-0.8px',
-                      color: '#FFFFFF',
-                      transition: `color 0.25s ${iosEase}`,
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      letterSpacing: '0.7px',
+                      color: theme.heroLabel,
+                      textTransform: 'uppercase',
                     }}
                   >
-                    {formatMoney(summaryMetrics.todayCollected)}
+                    Resumen operativo
                   </span>
-                )}
-              </div>
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      color: '#E0F2FE',
+                      backgroundColor: 'rgba(56, 189, 248, 0.24)',
+                      border: '1px solid rgba(125, 211, 252, 0.45)',
+                      padding: '3px 9px',
+                      borderRadius: '999px',
+                    }}
+                  >
+                    {summaryMetrics.activeRepairsCount} en taller
+                  </span>
+                </div>
+              )}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 {(isOwner
@@ -4797,17 +5249,99 @@ export default function App() {
               </button>
             </div>
 
-            {/* Encabezado de Movimientos recientes (máximo 3 en Inicio) */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2px' }}>
-              <span style={{ fontSize: '15px', fontWeight: 800 }}>Movimientos y trabajos</span>
-              <span style={{ fontSize: '11px', color: theme.textMuted }}>
-                {unifiedMovements.length > 3
-                  ? `Mostrando 3 de ${unifiedMovements.length}`
-                  : `${unifiedMovements.length} en total`}
-              </span>
+            {/* Encabezado de Movimientos recientes (4 en Inicio) + Buscador con lupa */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '2px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ fontSize: '15px', fontWeight: 800 }}>Movimientos y trabajos</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHomeSearchOpen((prev) => {
+                        if (prev) setHomeSearchQuery('');
+                        return !prev;
+                      });
+                    }}
+                    title="Buscar en movimientos"
+                    style={{
+                      width: '30px',
+                      height: '30px',
+                      borderRadius: '9px',
+                      border: `1px solid ${homeSearchOpen || homeSearchQuery ? theme.accentGreenBright : theme.borderStrong}`,
+                      background: homeSearchOpen || homeSearchQuery ? theme.accentGreenSoft : theme.cardSubtle,
+                      color: homeSearchOpen || homeSearchQuery ? theme.accentGreenText : theme.textPrimary,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="11" cy="11" r="8" />
+                      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                    </svg>
+                  </button>
+                </div>
+
+                <span style={{ fontSize: '11px', color: theme.textMuted }}>
+                  {homeFilteredMovements.length > 4
+                    ? `Mostrando 4 de ${homeFilteredMovements.length}`
+                    : `${homeFilteredMovements.length} en total`}
+                </span>
+              </div>
+
+              {/* Barra de filtro rápido con lupa */}
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <span
+                  style={{
+                    position: 'absolute',
+                    left: '11px',
+                    color: theme.accentGreenText,
+                    display: 'inline-flex',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                </span>
+                <input
+                  type="text"
+                  placeholder="Buscar cliente, cédula, teléfono, producto o # orden..."
+                  value={homeSearchQuery}
+                  onChange={(e) => setHomeSearchQuery(e.target.value)}
+                  style={{
+                    ...baseInputStyle,
+                    paddingLeft: '34px',
+                    paddingRight: homeSearchQuery ? '34px' : '12px',
+                    paddingTop: '9px',
+                    paddingBottom: '9px',
+                    borderRadius: '12px',
+                  }}
+                />
+                {homeSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setHomeSearchQuery('')}
+                    style={{
+                      position: 'absolute',
+                      right: '8px',
+                      background: 'none',
+                      border: 'none',
+                      color: theme.textMuted,
+                      fontSize: '14px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
             </div>
 
-            {unifiedMovements.length === 0 ? (
+            {homeFilteredMovements.length === 0 ? (
               <div
                 style={{
                   background: theme.card,
@@ -4819,11 +5353,13 @@ export default function App() {
                   fontSize: '13px',
                 }}
               >
-                Aún no hay movimientos ni reparaciones. Toca "+ Arreglo" o el botón "+" grande de abajo para empezar.
+                {homeSearchQuery.trim()
+                  ? `No se encontraron movimientos para "${homeSearchQuery}".`
+                  : 'Aún no hay movimientos ni reparaciones. Toca "+ Arreglo" o el botón "+" grande de abajo para empezar.'}
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {unifiedMovements.slice(0, 3).map((mov) => {
+                {homeFilteredMovements.slice(0, 4).map((mov) => {
                   if (mov.kind === 'reparacion' && mov.rawRepair) {
                     const rep = mov.rawRepair;
                     const statusMeta =
@@ -4986,60 +5522,192 @@ export default function App() {
                           </div>
                         </div>
 
+                        {(() => {
+                          const canEditThis = canModifyRecord(rep);
+                          const waUrl =
+                            rep.status === 'listo'
+                              ? buildWhatsAppLink(
+                                  rep.clientPhone,
+                                  `Hola ${rep.clientName}, te escribimos de ${data.shopName || 'Duban Taller'}. Tu ${rep.deviceModel} (${rep.workDescription}) ya está LISTO para entregar.${pending > 0 ? ` Saldo pendiente: ${formatMoney(pending)}.` : ''}`
+                                )
+                              : null;
+                          return (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              style={{ display: 'flex', flexDirection: 'column', gap: '6px', paddingTop: '2px' }}
+                            >
+                              {waUrl && (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  style={{
+                                    width: '100%',
+                                    boxSizing: 'border-box',
+                                    padding: '9px 10px',
+                                    borderRadius: '10px',
+                                    border: '1px solid rgba(37, 211, 102, 0.55)',
+                                    backgroundColor: 'rgba(37, 211, 102, 0.16)',
+                                    color: '#25D366',
+                                    fontSize: '12px',
+                                    fontWeight: 800,
+                                    textAlign: 'center',
+                                    textDecoration: 'none',
+                                    display: 'block',
+                                  }}
+                                >
+                                  Escribir por WhatsApp (Equipo listo)
+                                </a>
+                              )}
+                              <div
+                                style={{
+                                  display: 'grid',
+                                  gridTemplateColumns: canEditThis ? '1fr 1fr auto' : '1fr 1fr',
+                                  gap: '6px',
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyRepairInfo(rep)}
+                                  style={{
+                                    padding: '8px 10px',
+                                    borderRadius: '10px',
+                                    border: `1px solid ${theme.accentGreenBright}`,
+                                    background: theme.accentGreenSoft,
+                                    color: theme.accentGreenText,
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  Copiar datos
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => setInvoiceRepair(rep)}
+                                  style={{
+                                    padding: '8px 10px',
+                                    borderRadius: '10px',
+                                    border: `1px solid ${theme.borderStrong}`,
+                                    backgroundColor: theme.cardSubtle,
+                                    color: theme.textPrimary,
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  Factura / PDF
+                                </button>
+
+                                {canEditThis && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditRepairModal(rep)}
+                                    style={{
+                                      padding: '8px 11px',
+                                      borderRadius: '10px',
+                                      border: `1px solid ${theme.border}`,
+                                      backgroundColor: theme.cardSubtle,
+                                      color: theme.textSecondary,
+                                      fontSize: '12px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    Editar
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    );
+                  }
+
+                  if (mov.kind === 'venta_celular' && mov.rawSale) {
+                    const sale = mov.rawSale;
+                    const canEditSale = canModifyRecord(sale);
+                    return (
+                      <div
+                        key={mov.uid}
+                        onClick={() => setSelectedSaleDetail(sale)}
+                        style={{
+                          background: theme.card,
+                          border: `1px solid ${theme.border}`,
+                          borderRadius: '16px',
+                          padding: '13px 14px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: '14px', fontWeight: 700 }}>{mov.title}</div>
+                            <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '2px' }}>
+                              {mov.subtitle}
+                            </div>
+                            <div style={{ fontSize: '11px', color: theme.textMuted, marginTop: '2px' }}>
+                              {formatDateTimeLabel(mov.date)}
+                            </div>
+                          </div>
+                          <span
+                            style={{
+                              fontSize: '14px',
+                              fontWeight: 800,
+                              color: theme.success,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            +{renderMoney(mov.amount)}
+                          </span>
+                        </div>
+
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '6px', paddingTop: '2px' }}
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: canEditSale ? '1fr auto' : '1fr',
+                            gap: '6px',
+                          }}
                         >
                           <button
                             type="button"
-                            onClick={() => handleCopyRepairInfo(rep)}
+                            onClick={() => setInvoiceSale(sale)}
                             style={{
-                              padding: '8px 10px',
-                              borderRadius: '10px',
+                              padding: '7px 10px',
+                              borderRadius: '9px',
                               border: `1px solid ${theme.accentGreenBright}`,
                               background: theme.accentGreenSoft,
                               color: theme.accentGreenText,
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            Copiar datos
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setInvoiceRepair(rep)}
-                            style={{
-                              padding: '8px 10px',
-                              borderRadius: '10px',
-                              border: `1px solid ${theme.borderStrong}`,
-                              backgroundColor: theme.cardSubtle,
-                              color: theme.textPrimary,
-                              fontSize: '12px',
+                              fontSize: '11.5px',
                               fontWeight: 700,
                               cursor: 'pointer',
                             }}
                           >
                             Factura / PDF
                           </button>
-
-                          <button
-                            type="button"
-                            onClick={() => openEditRepairModal(rep)}
-                            style={{
-                              padding: '8px 11px',
-                              borderRadius: '10px',
-                              border: `1px solid ${theme.border}`,
-                              backgroundColor: theme.cardSubtle,
-                              color: theme.textSecondary,
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            Editar
-                          </button>
+                          {canEditSale && (
+                            <button
+                              type="button"
+                              onClick={() => openEditSaleModal(sale)}
+                              style={{
+                                padding: '7px 10px',
+                                borderRadius: '9px',
+                                border: `1px solid ${theme.border}`,
+                                backgroundColor: theme.cardSubtle,
+                                color: theme.textSecondary,
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Editar
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -5048,7 +5716,10 @@ export default function App() {
                   return (
                     <div
                       key={mov.uid}
-                      onClick={() => setActiveTab(mov.kind === 'venta_celular' ? 'celulares' : 'pedidos')}
+                      onClick={() => {
+                        if (mov.rawOrder) setSelectedOrderDetail(mov.rawOrder);
+                        else setActiveTab('pedidos');
+                      }}
                       style={{
                         background: theme.card,
                         border: `1px solid ${theme.border}`,
@@ -5074,18 +5745,17 @@ export default function App() {
                         style={{
                           fontSize: '14px',
                           fontWeight: 800,
-                          color: mov.kind === 'venta_celular' ? theme.success : theme.warning,
+                          color: theme.warning,
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {mov.kind === 'venta_celular' ? '+' : ''}
                         {renderMoney(mov.amount)}
                       </span>
                     </div>
                   );
                 })}
 
-                {unifiedMovements.length > 3 && (
+                {homeFilteredMovements.length > 4 && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('movimientos')}
@@ -5102,7 +5772,7 @@ export default function App() {
                       cursor: 'pointer',
                     }}
                   >
-                    Ver más ({unifiedMovements.length - 3} movimientos más)
+                    Ver más ({homeFilteredMovements.length - 4} movimientos más)
                   </button>
                 )}
               </div>
@@ -5410,9 +6080,98 @@ export default function App() {
                     );
                   }
 
+                  if (mov.kind === 'venta_celular' && mov.rawSale) {
+                    const sale = mov.rawSale;
+                    const canEditSale = canModifyRecord(sale);
+                    return (
+                      <div
+                        key={mov.uid}
+                        onClick={() => setSelectedSaleDetail(sale)}
+                        style={{
+                          background: theme.card,
+                          border: `1px solid ${theme.border}`,
+                          borderRadius: '16px',
+                          padding: '13px 14px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: '14px', fontWeight: 700 }}>{mov.title}</div>
+                            <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '2px' }}>
+                              {mov.subtitle}
+                            </div>
+                            <div style={{ fontSize: '11px', color: theme.textMuted, marginTop: '2px' }}>
+                              {formatDateTimeLabel(mov.date)}
+                            </div>
+                          </div>
+                          <span
+                            style={{
+                              fontSize: '14px',
+                              fontWeight: 800,
+                              color: theme.success,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            +{renderMoney(mov.amount)}
+                          </span>
+                        </div>
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: canEditSale ? '1fr auto' : '1fr',
+                            gap: '6px',
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setInvoiceSale(sale)}
+                            style={{
+                              padding: '7px 10px',
+                              borderRadius: '9px',
+                              border: `1px solid ${theme.accentGreenBright}`,
+                              background: theme.accentGreenSoft,
+                              color: theme.accentGreenText,
+                              fontSize: '11.5px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Factura / PDF
+                          </button>
+                          {canEditSale && (
+                            <button
+                              type="button"
+                              onClick={() => openEditSaleModal(sale)}
+                              style={{
+                                padding: '7px 10px',
+                                borderRadius: '9px',
+                                border: `1px solid ${theme.border}`,
+                                backgroundColor: theme.cardSubtle,
+                                color: theme.textSecondary,
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Editar
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
                   return (
                     <div
                       key={mov.uid}
+                      onClick={() => {
+                        if (mov.rawOrder) setSelectedOrderDetail(mov.rawOrder);
+                      }}
                       style={{
                         background: theme.card,
                         border: `1px solid ${theme.border}`,
@@ -5422,6 +6181,7 @@ export default function App() {
                         justifyContent: 'space-between',
                         alignItems: 'center',
                         gap: '10px',
+                        cursor: mov.rawOrder ? 'pointer' : 'default',
                       }}
                     >
                       <div style={{ minWidth: 0 }}>
@@ -5437,11 +6197,10 @@ export default function App() {
                         style={{
                           fontSize: '14px',
                           fontWeight: 800,
-                          color: mov.kind === 'venta_celular' ? theme.success : theme.warning,
+                          color: theme.warning,
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {mov.kind === 'venta_celular' ? '+' : ''}
                         {renderMoney(mov.amount)}
                       </span>
                     </div>
@@ -5526,7 +6285,7 @@ export default function App() {
                   onSubmit={handleAddPurchaseOrder}
                   style={{
                     background: theme.card,
-                    border: `1px solid ${theme.border}`,
+                    border: `1px solid ${editingOrderId ? theme.accentGreenBright : theme.border}`,
                     borderRadius: '18px',
                     padding: '14px',
                     display: 'flex',
@@ -5534,17 +6293,52 @@ export default function App() {
                     gap: '9px',
                   }}
                 >
-                  <HierarchicalCatalogPicker
-                    catalog={data.deviceCatalog}
-                    partPresets={data.partPresets}
-                    showPartSelector={true}
-                    includeSupplies={true}
-                    onSelectResult={(composedText) => {
-                      setOrderItemName(composedText);
-                      if (orderFormError) setOrderFormError('');
-                    }}
-                    theme={theme}
-                  />
+                  {editingOrderId && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        background: theme.accentGreenSoft,
+                        border: `1px solid ${theme.accentGreenBright}`,
+                        borderRadius: '10px',
+                        padding: '7px 10px',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        color: theme.accentGreenText,
+                      }}
+                    >
+                      <span>Editando pedido</span>
+                      <button
+                        type="button"
+                        onClick={cancelEditPurchaseOrder}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: theme.danger,
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  )}
+
+                  {data.showBrandPicker && (
+                    <HierarchicalCatalogPicker
+                      catalog={data.deviceCatalog}
+                      partPresets={data.partPresets}
+                      showPartSelector={true}
+                      includeSupplies={true}
+                      onSelectResult={(composedText) => {
+                        setOrderItemName(composedText);
+                        if (orderFormError) setOrderFormError('');
+                      }}
+                      theme={theme}
+                    />
+                  )}
 
                   <input
                     type="text"
@@ -5655,7 +6449,7 @@ export default function App() {
                       cursor: 'pointer',
                     }}
                   >
-                    + Agregar a pedidos para ahora
+                    {editingOrderId ? 'Guardar cambios del pedido' : '+ Agregar a pedidos para ahora'}
                   </button>
                 </form>
 
@@ -5853,25 +6647,67 @@ export default function App() {
                               </div>
                             </div>
 
-                            {isOwner && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
+                            >
                               <button
                                 type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setOrderToDelete(ord);
+                                onClick={() => {
+                                  const qtyPrefix = Number(ord.quantity) > 1 ? `${ord.quantity}x ` : '';
+                                  const noteExtra = ord.notes ? ` (${ord.notes})` : '';
+                                  copyTextToClipboard(`- ${qtyPrefix}${ord.itemName}${noteExtra}`, 'Pedido copiado');
                                 }}
+                                title="Copiar pedido"
                                 style={{
-                                  background: 'none',
-                                  border: 'none',
-                                  color: theme.danger,
+                                  padding: '4px 7px',
+                                  borderRadius: '7px',
+                                  border: `1px solid ${theme.accentGreenBright}`,
+                                  background: theme.accentGreenSoft,
+                                  color: theme.accentGreenText,
+                                  fontSize: '10.5px',
+                                  fontWeight: 700,
                                   cursor: 'pointer',
-                                  fontSize: '15px',
-                                  padding: '2px 4px',
                                 }}
                               >
-                                ✕
+                                Copiar
                               </button>
-                            )}
+
+                              <button
+                                type="button"
+                                onClick={() => startEditPurchaseOrder(ord)}
+                                title="Editar pedido"
+                                style={{
+                                  padding: '4px 7px',
+                                  borderRadius: '7px',
+                                  border: `1px solid ${theme.border}`,
+                                  backgroundColor: theme.cardSubtle,
+                                  color: theme.textSecondary,
+                                  fontSize: '10.5px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Editar
+                              </button>
+
+                              {canModifyRecord(ord) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setOrderToDelete(ord)}
+                                  style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    color: theme.danger,
+                                    cursor: 'pointer',
+                                    fontSize: '15px',
+                                    padding: '2px 4px',
+                                  }}
+                                >
+                                  ✕
+                                </button>
+                              )}
+                            </div>
                           </div>
 
                           {ord.notes && (
@@ -6347,14 +7183,14 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= PESTAÑA 3: CELULARES EN VENTA ================= */}
+        {/* ================= PESTAÑA 3: PRODUCTOS EN VENTA ================= */}
         {activeTab === 'celulares' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <h2 style={{ fontSize: '19px', fontWeight: 800, margin: 0 }}>Celulares</h2>
+                <h2 style={{ fontSize: '19px', fontWeight: 800, margin: 0 }}>Productos</h2>
                 <p style={{ fontSize: '12px', color: theme.textSecondary, margin: '3px 0 0' }}>
-                  Selecciona marca y línea predeterminada o escríbelo
+                  Celulares, scooters, aires, bafles y más equipos en venta
                 </p>
               </div>
               <span
@@ -6399,21 +7235,59 @@ export default function App() {
                 gap: '9px',
               }}
             >
-              <HierarchicalCatalogPicker
-                catalog={data.deviceCatalog}
-                partPresets={[]}
-                showPartSelector={false}
-                storageTags={true}
-                onSelectResult={(modelWithSpecs) => {
-                  setPhoneModelInput(modelWithSpecs);
-                  if (phoneFormError) setPhoneFormError('');
-                }}
-                theme={theme}
-              />
+              <div>
+                <div style={{ fontSize: '11.5px', fontWeight: 700, color: theme.accentGreenText, marginBottom: '6px' }}>
+                  ¿Qué vas a vender?
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {(data.productCategories || INITIAL_PRODUCT_CATEGORIES).map((cat) => {
+                    const selected = productCategoryInput === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setProductCategoryInput(cat)}
+                        style={{
+                          padding: '6px 11px',
+                          borderRadius: '999px',
+                          border: selected
+                            ? `1.5px solid ${theme.accentGreenBright}`
+                            : `1px solid ${theme.border}`,
+                          background: selected ? theme.accentGreenSoft : theme.inputBg,
+                          color: selected ? theme.accentGreenText : theme.textSecondary,
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {data.showBrandPicker && (
+                <HierarchicalCatalogPicker
+                  catalog={data.deviceCatalog}
+                  partPresets={[]}
+                  showPartSelector={false}
+                  storageTags={true}
+                  onSelectResult={(modelWithSpecs) => {
+                    setPhoneModelInput(modelWithSpecs);
+                    if (phoneFormError) setPhoneFormError('');
+                  }}
+                  theme={theme}
+                />
+              )}
 
               <input
                 type="text"
-                placeholder="Modelo del celular * (Ej: iPhone 13 128GB Azul)"
+                placeholder={
+                  productCategoryInput === 'Celular'
+                    ? 'Modelo del celular * (Ej: iPhone 13 128GB Azul)'
+                    : `Nombre o modelo (${productCategoryInput}) *`
+                }
                 value={phoneModelInput}
                 onChange={(e) => {
                   setPhoneModelInput(e.target.value);
@@ -6476,7 +7350,7 @@ export default function App() {
                   cursor: 'pointer',
                 }}
               >
-                + Agregar celular para vender
+                + Agregar producto para vender
               </button>
             </form>
 
@@ -6542,7 +7416,21 @@ export default function App() {
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
                         <div>
-                          <div style={{ fontSize: '15px', fontWeight: 800 }}>{ph.model}</div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span
+                              style={{
+                                fontSize: '10.5px',
+                                fontWeight: 800,
+                                padding: '2px 7px',
+                                borderRadius: '6px',
+                                background: theme.accentGreenSoft,
+                                color: theme.accentGreenText,
+                              }}
+                            >
+                              {ph.category || 'Celular'}
+                            </span>
+                            <span style={{ fontSize: '15px', fontWeight: 800 }}>{ph.model}</span>
+                          </div>
                           {ph.specs && (
                             <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '2px' }}>
                               {ph.specs}
@@ -6595,7 +7483,7 @@ export default function App() {
                               Registrar venta
                             </button>
                           )}
-                          {isOwner && (
+                          {canModifyRecord(ph) && (
                             <button
                               type="button"
                               onClick={() => setPhoneToDelete(ph)}
@@ -6632,11 +7520,11 @@ export default function App() {
         {/* ================= PESTAÑA 4: ESTADÍSTICAS (SOLO DUEÑO) ================= */}
         {activeTab === 'estadisticas' && isOwner && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <div>
                 <h2 style={{ fontSize: '19px', fontWeight: 800, margin: 0 }}>Estadísticas</h2>
-                <div style={{ fontSize: '12px', color: theme.accentGreenText, fontWeight: 600 }}>
-                  Resumen de Duban Taller
+                <div style={{ fontSize: '12px', color: theme.accentGreenText, fontWeight: 700, marginTop: '2px' }}>
+                  {periodStats.rangeDescription}
                 </div>
               </div>
 
@@ -7140,6 +8028,148 @@ export default function App() {
                           </option>
                         ))}
                       </select>
+                    </div>
+                  </div>
+
+                  {/* Interruptor para mostrar u ocultar "Elegir predeterminado por marca" */}
+                  <div
+                    style={{
+                      borderTop: `1px solid ${theme.border}`,
+                      paddingTop: '10px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '10px',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '12.5px', fontWeight: 800, color: theme.textPrimary }}>
+                        Elegir predeterminado por marca
+                      </div>
+                      <div style={{ fontSize: '11px', color: theme.textSecondary }}>
+                        Mostrar u ocultar el selector de marcas al registrar arreglos, pedidos y productos
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setData((prev) => ({
+                          ...prev,
+                          showBrandPicker: !prev.showBrandPicker,
+                        }))
+                      }
+                      style={{
+                        padding: '7px 12px',
+                        borderRadius: '999px',
+                        border: `1.5px solid ${data.showBrandPicker ? theme.accentGreenBright : theme.border}`,
+                        background: data.showBrandPicker ? theme.accentGreenSoft : theme.inputBg,
+                        color: data.showBrandPicker ? theme.accentGreenText : theme.textMuted,
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {data.showBrandPicker ? 'Visible' : 'Oculto'}
+                    </button>
+                  </div>
+
+                  {/* Categorías de "¿Qué vas a vender?" en Productos */}
+                  <div
+                    style={{
+                      borderTop: `1px solid ${theme.border}`,
+                      paddingTop: '10px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '7px',
+                    }}
+                  >
+                    <div style={{ fontSize: '12.5px', fontWeight: 800, color: theme.textPrimary }}>
+                      Tipos en "¿Qué vas a vender?" (Productos)
+                    </div>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const val = cfgNewProductCat.trim();
+                        if (!val) return;
+                        const currentCats = data.productCategories || INITIAL_PRODUCT_CATEGORIES;
+                        if (currentCats.some((c) => c.toLowerCase() === val.toLowerCase())) {
+                          setCfgNewProductCat('');
+                          return;
+                        }
+                        setData((prev) => ({
+                          ...prev,
+                          productCategories: [...(prev.productCategories || INITIAL_PRODUCT_CATEGORIES), val],
+                        }));
+                        setCfgNewProductCat('');
+                        showToast(`Categoría "${val}" agregada`);
+                      }}
+                      style={{ display: 'flex', gap: '7px' }}
+                    >
+                      <input
+                        type="text"
+                        placeholder="Ej: Patineta / Consola / Televisor..."
+                        value={cfgNewProductCat}
+                        onChange={(e) => setCfgNewProductCat(e.target.value)}
+                        style={{ ...baseInputStyle, flex: 1 }}
+                      />
+                      <button
+                        type="submit"
+                        style={{
+                          padding: '9px 12px',
+                          borderRadius: '10px',
+                          border: 'none',
+                          backgroundColor: theme.accentGreen,
+                          color: '#FFFFFF',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        + Agregar
+                      </button>
+                    </form>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                      {(data.productCategories || INITIAL_PRODUCT_CATEGORIES).map((cat) => (
+                        <span
+                          key={cat}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '4px 9px',
+                            borderRadius: '999px',
+                            background: theme.accentGreenSoft,
+                            color: theme.accentGreenText,
+                            fontSize: '11.5px',
+                            fontWeight: 700,
+                          }}
+                        >
+                          <span>{cat}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const list = data.productCategories || INITIAL_PRODUCT_CATEGORIES;
+                              if (list.length <= 1) return;
+                              setData((prev) => ({
+                                ...prev,
+                                productCategories: list.filter((c) => c !== cat),
+                              }));
+                            }}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              color: theme.accentGreenText,
+                              cursor: 'pointer',
+                              fontSize: '11px',
+                              padding: 0,
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      ))}
                     </div>
                   </div>
                 </CollapsibleSection>
@@ -7859,37 +8889,52 @@ export default function App() {
               })}
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                const txt = [
-                  `*Pedido — ${data.shopName || 'Dubante de celulares'}*`,
-                  `• Artículo: ${selectedOrderDetail.quantity > 1 ? `${selectedOrderDetail.quantity}x ` : ''}${selectedOrderDetail.itemName}`,
-                  isOwner && selectedOrderDetail.supplier ? `• Proveedor: ${selectedOrderDetail.supplier}` : null,
-                  selectedOrderDetail.clientRef ? `• Cliente: ${selectedOrderDetail.clientRef}` : null,
-                  Number(selectedOrderDetail.totalCost) > 0
-                    ? `• Costo total: ${formatMoney(selectedOrderDetail.totalCost)}`
-                    : null,
-                  selectedOrderDetail.notes ? `• Notas: ${selectedOrderDetail.notes}` : null,
-                ]
-                  .filter(Boolean)
-                  .join('\n');
-                copyTextToClipboard(txt, 'Información del pedido copiada');
-              }}
-              style={{
-                width: '100%',
-                padding: '11px',
-                borderRadius: '11px',
-                border: `1px solid ${theme.accentGreenBright}`,
-                background: theme.accentGreenSoft,
-                color: theme.accentGreenText,
-                fontSize: '13px',
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              Copiar pedido al portapapeles
-            </button>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  const qtyPrefix = Number(selectedOrderDetail.quantity) > 1 ? `${selectedOrderDetail.quantity}x ` : '';
+                  const noteExtra = selectedOrderDetail.notes ? ` (${selectedOrderDetail.notes})` : '';
+                  copyTextToClipboard(`- ${qtyPrefix}${selectedOrderDetail.itemName}${noteExtra}`, 'Pedido copiado');
+                }}
+                style={{
+                  width: '100%',
+                  padding: '11px',
+                  borderRadius: '11px',
+                  border: `1px solid ${theme.accentGreenBright}`,
+                  background: theme.accentGreenSoft,
+                  color: theme.accentGreenText,
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Copiar pedido
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const targetOrd = selectedOrderDetail;
+                  setActiveTab('pedidos');
+                  setOrdersSubTab('ahora');
+                  startEditPurchaseOrder(targetOrd);
+                }}
+                style={{
+                  width: '100%',
+                  padding: '11px',
+                  borderRadius: '11px',
+                  border: 'none',
+                  backgroundColor: theme.accentGreen,
+                  color: '#FFFFFF',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Editar pedido
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -8371,14 +9416,16 @@ export default function App() {
               style={baseInputStyle}
             />
 
-            <HierarchicalCatalogPicker
-              catalog={data.deviceCatalog}
-              partPresets={[]}
-              showPartSelector={false}
-              storageTags={false}
-              onSelectResult={(pickedModel) => setRepDeviceModel(pickedModel)}
-              theme={theme}
-            />
+            {data.showBrandPicker && (
+              <HierarchicalCatalogPicker
+                catalog={data.deviceCatalog}
+                partPresets={[]}
+                showPartSelector={false}
+                storageTags={false}
+                onSelectResult={(pickedModel) => setRepDeviceModel(pickedModel)}
+                theme={theme}
+              />
+            )}
 
             <input
               type="text"
@@ -8798,6 +9845,40 @@ export default function App() {
                 </form>
               )}
 
+              {(() => {
+                const detailWaUrl = buildWhatsAppLink(
+                  rep.clientPhone,
+                  rep.status === 'listo'
+                    ? `Hola ${rep.clientName}, te escribimos de ${data.shopName || 'Duban Taller'}. Tu ${rep.deviceModel} (${rep.workDescription}) ya está LISTO para entregar.${pending > 0 ? ` Saldo pendiente: ${formatMoney(pending)}.` : ''}`
+                    : `Hola ${rep.clientName}, te escribimos de ${data.shopName || 'Duban Taller'} sobre tu ${rep.deviceModel} (Orden #${rep.orderNumber}).`
+                );
+                return detailWaUrl ? (
+                  <a
+                    href={detailWaUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      width: '100%',
+                      boxSizing: 'border-box',
+                      padding: '10px',
+                      borderRadius: '11px',
+                      border: '1px solid rgba(37, 211, 102, 0.55)',
+                      backgroundColor: 'rgba(37, 211, 102, 0.16)',
+                      color: '#25D366',
+                      fontSize: '12.5px',
+                      fontWeight: 800,
+                      textAlign: 'center',
+                      textDecoration: 'none',
+                      display: 'block',
+                    }}
+                  >
+                    {rep.status === 'listo'
+                      ? 'Escribir por WhatsApp (Equipo listo)'
+                      : 'Abrir chat de WhatsApp del cliente'}
+                  </a>
+                ) : null;
+              })()}
+
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                 <button
                   type="button"
@@ -8836,7 +9917,7 @@ export default function App() {
                 </button>
               </div>
 
-              {isOwner && (
+              {canModifyRecord(rep) && (
                 <button
                   type="button"
                   onClick={() => setRepairToDelete(rep)}
@@ -9050,6 +10131,545 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* ================= MODAL DETALLE DE VENTA DE PRODUCTO ================= */}
+      {selectedSaleDetail && (
+        <div
+          className="ios-backdrop-enter"
+          onClick={() => setSelectedSaleDetail(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 74,
+            backgroundColor: 'rgba(0, 0, 0, 0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '18px',
+          }}
+        >
+          <div
+            className="ios-screen-enter"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '380px',
+              backgroundColor: theme.cardSolid,
+              border: `1.5px solid ${theme.borderStrong}`,
+              borderRadius: '22px',
+              padding: '18px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '11px',
+              maxHeight: '88dvh',
+              overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '16px', fontWeight: 800 }}>Detalle de venta</span>
+              <button
+                type="button"
+                onClick={() => setSelectedSaleDetail(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: theme.textSecondary,
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div
+              style={{
+                backgroundColor: theme.cardSubtle,
+                border: `1px solid ${theme.border}`,
+                borderRadius: '14px',
+                padding: '12px',
+                fontSize: '13px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+              }}
+            >
+              <div>
+                <span style={{ color: theme.textMuted }}>Tipo: </span>
+                <strong>{selectedSaleDetail.category || 'Producto'}</strong>
+              </div>
+              <div>
+                <span style={{ color: theme.textMuted }}>Producto / Modelo: </span>
+                <strong>{selectedSaleDetail.model}</strong>
+              </div>
+              {selectedSaleDetail.specs && (
+                <div>
+                  <span style={{ color: theme.textMuted }}>Detalles: </span>
+                  <strong>{selectedSaleDetail.specs}</strong>
+                </div>
+              )}
+              <div>
+                <span style={{ color: theme.textMuted }}>Comprador: </span>
+                <strong>{selectedSaleDetail.buyerName || 'Cliente mostrador'}</strong>
+              </div>
+              {selectedSaleDetail.buyerPhone && (
+                <div>
+                  <span style={{ color: theme.textMuted }}>Teléfono: </span>
+                  <strong>{selectedSaleDetail.buyerPhone}</strong>
+                </div>
+              )}
+              <div>
+                <span style={{ color: theme.textMuted }}>Valor vendido: </span>
+                <strong style={{ color: theme.success }}>{renderMoney(selectedSaleDetail.salePrice)}</strong>
+              </div>
+              <div>
+                <span style={{ color: theme.textMuted }}>Fecha de venta: </span>
+                <strong>{formatDateTimeLabel(selectedSaleDetail.soldAt)}</strong>
+              </div>
+              {selectedSaleDetail.soldBy && (
+                <div>
+                  <span style={{ color: theme.textMuted }}>Registrado por: </span>
+                  <strong>{selectedSaleDetail.soldBy}</strong>
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: canModifyRecord(selectedSaleDetail) ? '1fr 1fr' : '1fr', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = selectedSaleDetail;
+                  setSelectedSaleDetail(null);
+                  setInvoiceSale(target);
+                }}
+                style={{
+                  padding: '11px',
+                  borderRadius: '11px',
+                  border: 'none',
+                  backgroundColor: theme.accentGreen,
+                  color: '#FFFFFF',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Generar Factura / PDF
+              </button>
+
+              {canModifyRecord(selectedSaleDetail) && (
+                <button
+                  type="button"
+                  onClick={() => openEditSaleModal(selectedSaleDetail)}
+                  style={{
+                    padding: '11px',
+                    borderRadius: '11px',
+                    border: `1px solid ${theme.accentGreenBright}`,
+                    background: theme.accentGreenSoft,
+                    color: theme.accentGreenText,
+                    fontSize: '12.5px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Editar venta
+                </button>
+              )}
+            </div>
+
+            {canModifyRecord(selectedSaleDetail) && (
+              <button
+                type="button"
+                onClick={() => setSaleToDelete(selectedSaleDetail)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: theme.danger,
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  paddingTop: '2px',
+                }}
+              >
+                Eliminar esta venta
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL EDITAR VENTA DE PRODUCTO ================= */}
+      {editingSaleId && (
+        <div
+          className="ios-backdrop-enter"
+          onClick={() => setEditingSaleId(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 78,
+            backgroundColor: 'rgba(0, 0, 0, 0.82)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '18px',
+          }}
+        >
+          <form
+            className="ios-screen-enter"
+            onSubmit={handleSaveEditedSale}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '370px',
+              backgroundColor: theme.cardSolid,
+              border: `1.5px solid ${theme.borderStrong}`,
+              borderRadius: '22px',
+              padding: '18px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '16px', fontWeight: 800 }}>Editar venta</span>
+              <button
+                type="button"
+                onClick={() => setEditingSaleId(null)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: theme.textSecondary,
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <select
+              value={editSaleCategory}
+              onChange={(e) => setEditSaleCategory(e.target.value)}
+              style={baseInputStyle}
+            >
+              {(data.productCategories || INITIAL_PRODUCT_CATEGORIES).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+
+            <input
+              type="text"
+              placeholder="Producto / Modelo *"
+              value={editSaleModel}
+              onChange={(e) => setEditSaleModel(e.target.value)}
+              style={{ ...baseInputStyle, fontWeight: 700 }}
+            />
+
+            <input
+              type="text"
+              placeholder="Detalles / Especificaciones"
+              value={editSaleSpecs}
+              onChange={(e) => setEditSaleSpecs(e.target.value)}
+              style={baseInputStyle}
+            />
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+              <input
+                type="text"
+                placeholder="Comprador"
+                value={editSaleBuyer}
+                onChange={(e) => setEditSaleBuyer(e.target.value)}
+                style={baseInputStyle}
+              />
+              <input
+                type="tel"
+                placeholder="Teléfono comprador"
+                value={editSaleBuyerPhone}
+                onChange={(e) => setEditSaleBuyerPhone(e.target.value)}
+                style={baseInputStyle}
+              />
+            </div>
+
+            <input
+              type="text"
+              inputMode="numeric"
+              placeholder="Valor de venta *"
+              value={editSalePrice}
+              onChange={(e) => setEditSalePrice(formatMoneyInput(e.target.value))}
+              style={{ ...baseInputStyle, fontWeight: 700 }}
+            />
+
+            <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
+              <button
+                type="button"
+                onClick={() => setEditingSaleId(null)}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: `1px solid ${theme.border}`,
+                  backgroundColor: theme.cardSubtle,
+                  color: theme.textPrimary,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  backgroundColor: theme.accentGreen,
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Guardar cambios
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================= VISTA FACTURA DE VENTA DE PRODUCTO ================= */}
+      {invoiceSale && (() => {
+        const priceVal = Number(invoiceSale.salePrice) || 0;
+        const docNum = invoiceSale.orderNumber || String(invoiceSale.id || '').slice(-4);
+        return (
+          <div
+            id="dubante-invoice-sheet"
+            className="ios-screen-enter"
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 82,
+              backgroundColor: theme.bg,
+              color: theme.textPrimary,
+              overflowY: 'auto',
+              paddingTop: 'calc(24px + env(safe-area-inset-top))',
+              paddingRight: '16px',
+              paddingBottom: '34px',
+              paddingLeft: '16px',
+            }}
+          >
+            <div style={{ maxWidth: '480px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div className="no-print-btn" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => setInvoiceSale(null)}
+                  style={{
+                    padding: '9px 13px',
+                    borderRadius: '11px',
+                    border: `1px solid ${theme.borderStrong}`,
+                    backgroundColor: theme.cardSolid,
+                    color: theme.textPrimary,
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  ← Volver
+                </button>
+
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    style={{
+                      padding: '9px 12px',
+                      borderRadius: '11px',
+                      border: `1px solid ${theme.accentGreenBright}`,
+                      background: theme.accentGreenSoft,
+                      color: theme.accentGreenText,
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Imprimir
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadSaleInvoicePDF(invoiceSale)}
+                    style={{
+                      padding: '9px 13px',
+                      borderRadius: '11px',
+                      border: 'none',
+                      backgroundColor: theme.accentGreen,
+                      color: '#FFFFFF',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Descargar PDF
+                  </button>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  background: theme.card,
+                  border: `1.5px solid ${theme.borderStrong}`,
+                  borderRadius: '18px',
+                  padding: '18px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                }}
+              >
+                <div style={{ borderBottom: `1px solid ${theme.border}`, paddingBottom: '12px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                      <BrandLogoMark logoSrc={data.shopLogo} size={46} borderRadius="12px" theme={theme} />
+                      <div>
+                        <div style={{ fontSize: '17px', fontWeight: 800, lineHeight: 1.2 }}>
+                          {data.shopName || 'Dubante de celulares'}
+                        </div>
+                        <div style={{ fontSize: '11px', color: theme.textSecondary, marginTop: '3px' }}>
+                          {formatDateTimeLabel(invoiceSale.soldAt)}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 800,
+                        padding: '5px 10px',
+                        borderRadius: '9px',
+                        background: theme.accentGreenSoft,
+                        color: theme.accentGreenText,
+                        flexShrink: 0,
+                      }}
+                    >
+                      VENTA #{docNum}
+                    </span>
+                  </div>
+                  {(data.shopPhone || data.shopAddress) && (
+                    <div style={{ fontSize: '11px', color: theme.textSecondary, marginTop: '7px' }}>
+                      {data.shopPhone ? `Tel: ${data.shopPhone}` : ''}
+                      {data.shopPhone && data.shopAddress ? ' • ' : ''}
+                      {data.shopAddress ? data.shopAddress : ''}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div style={{ fontSize: '11px', fontWeight: 800, color: theme.textMuted, marginBottom: '4px' }}>
+                    DATOS DEL COMPRADOR
+                  </div>
+                  <div style={{ fontSize: '13px', lineHeight: 1.5 }}>
+                    <div><strong>Cliente:</strong> {invoiceSale.buyerName || 'Cliente mostrador'}</div>
+                    {invoiceSale.buyerPhone && <div><strong>Teléfono:</strong> {invoiceSale.buyerPhone}</div>}
+                  </div>
+                </div>
+
+                <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: '10px' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 800, color: theme.textMuted, marginBottom: '4px' }}>
+                    PRODUCTO VENDIDO
+                  </div>
+                  <div style={{ fontSize: '13px', lineHeight: 1.55 }}>
+                    <div><strong>Categoría:</strong> {invoiceSale.category || 'Producto'}</div>
+                    <div><strong>Producto:</strong> {invoiceSale.model}</div>
+                    {invoiceSale.specs && <div><strong>Detalles:</strong> {invoiceSale.specs}</div>}
+                    {invoiceSale.notes && <div><strong>Notas:</strong> {invoiceSale.notes}</div>}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    borderTop: `1px solid ${theme.border}`,
+                    paddingTop: '12px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: '16px',
+                  }}
+                >
+                  <span style={{ fontWeight: 800 }}>Total pagado:</span>
+                  <strong style={{ color: theme.success }}>{formatMoney(priceVal)}</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {saleToDelete && (
+        <div
+          className="ios-backdrop-enter"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 86,
+            backgroundColor: 'rgba(0,0,0,0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+        >
+          <div
+            className="ios-screen-enter"
+            style={{
+              width: '100%',
+              maxWidth: '340px',
+              backgroundColor: theme.cardSolid,
+              border: `1px solid ${theme.borderStrong}`,
+              borderRadius: '20px',
+              padding: '20px',
+              textAlign: 'center',
+            }}
+          >
+            <div style={{ fontSize: '16px', fontWeight: 700, marginBottom: '6px' }}>
+              ¿Eliminar esta venta?
+            </div>
+            <div style={{ fontSize: '13px', color: theme.textSecondary, marginBottom: '16px' }}>
+              Se borrará la venta de "{saleToDelete.model}" y el producto volverá a estar disponible.
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => setSaleToDelete(null)}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: `1px solid ${theme.border}`,
+                  backgroundColor: theme.cardSubtle,
+                  color: theme.textPrimary,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteSale}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  backgroundColor: theme.danger,
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Sí, eliminar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ================= MODALES DE CONFIRMACIÓN ================= */}
       {repairToDelete && (
@@ -9536,7 +11156,7 @@ export default function App() {
             },
             {
               id: 'celulares',
-              label: 'Celulares',
+              label: 'Productos',
               ownerOnly: false,
               icon: (
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
