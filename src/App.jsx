@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-const APP_VERSION = 'v1.3.8';
+const APP_VERSION = 'v1.3.9';
 const STORAGE_KEY = 'dubante_celulares_persistent_data';
 const SYNC_ROW_ID = 'duban_taller_main_state';
 const ROLE_PREF_KEY = 'duban_taller_selected_role';
@@ -1726,11 +1726,41 @@ const buildWhatsAppLink = (rawPhone, messageText) => {
 };
 
 const formatCustomWhatsAppMessage = (templateStr, vars) => {
-  let out = String(templateStr || '');
-  Object.entries(vars || {}).forEach(([k, v]) => {
-    out = out.split(`{${k}}`).join(v !== undefined && v !== null ? String(v) : '');
+  const raw = String(templateStr || '').trim();
+  const hasPlaceholders = /\{[a-z_]+\}/i.test(raw);
+  if (hasPlaceholders) {
+    let out = raw;
+    Object.entries(vars || {}).forEach(([k, v]) => {
+      out = out.split(`{${k}}`).join(v !== undefined && v !== null ? String(v) : '');
+    });
+    return out.replace(/\s{2,}/g, ' ').trim();
+  }
+  // Si el usuario escribió un texto libre sin llaves (o borró las etiquetas), armamos el saludo + texto + resumen del equipo automáticamente
+  const clientName = vars?.cliente || '';
+  const summaryAuto = vars?.resumen_auto || '';
+  const greeting = clientName ? `Hola ${clientName}, ` : 'Hola, ';
+  const body = raw || 'te escribimos del taller.';
+  return `${greeting}${body}${summaryAuto ? ` (${summaryAuto})` : ''}`.replace(/\s{2,}/g, ' ').trim();
+};
+
+const formatDateDividerLabel = (isoStr) => {
+  if (!isoStr) return 'Sin fecha';
+  const dt = new Date(isoStr);
+  if (Number.isNaN(dt.getTime())) return 'Sin fecha';
+  const todayKey = getLocalDayKey(new Date());
+  const itemKey = getLocalDayKey(dt);
+  const yesterdayObj = new Date();
+  yesterdayObj.setDate(yesterdayObj.getDate() - 1);
+  const yesterdayKey = getLocalDayKey(yesterdayObj);
+
+  const longDate = dt.toLocaleDateString('es-CO', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
   });
-  return out.replace(/\s{2,}/g, ' ').trim();
+  if (itemKey === todayKey) return `Hoy • ${longDate}`;
+  if (itemKey === yesterdayKey) return `Ayer • ${longDate}`;
+  return longDate.charAt(0).toUpperCase() + longDate.slice(1);
 };
 
 const INVOICE_WARRANTY_NO_CASES = [
@@ -2420,6 +2450,7 @@ export default function App() {
   const [editSalePrice, setEditSalePrice] = useState('');
   const [saleToDelete, setSaleToDelete] = useState(null);
   const [invoiceSale, setInvoiceSale] = useState(null);
+  const [showProductSalesMovementsModal, setShowProductSalesMovementsModal] = useState(false);
   const [cfgNewProductCat, setCfgNewProductCat] = useState('');
   const [repClientCedula, setRepClientCedula] = useState('');
 
@@ -3078,7 +3109,7 @@ export default function App() {
     return filtered.length === 2 ? filtered : allowed;
   }, [data.heroSlots]);
 
-  // --- Lista unificada de movimientos: entregados al final ---
+  // --- Lista de movimientos en Taller: SOLO reparaciones de celulares (entregados al final) ---
   const unifiedMovements = useMemo(() => {
     const items = [];
 
@@ -3101,39 +3132,20 @@ export default function App() {
       });
     });
 
-    data.phoneSales.forEach((sale) => {
-      const catTag = sale.category ? `${sale.category}: ` : '';
-      items.push({
-        uid: `sale-${sale.id}`,
-        kind: 'venta_celular',
-        title: `Venta ${catTag}${sale.model}`,
-        subtitle: sale.buyerName ? `Comprador: ${sale.buyerName}` : 'Venta directa en taller',
-        amount: Number(sale.salePrice) || 0,
-        total: Number(sale.salePrice) || 0,
-        pending: 0,
-        status: 'vendido',
-        isDelivered: false,
-        date: sale.soldAt,
-        rawSale: sale,
-      });
-    });
-
-    // Los movimientos de pedidos se muestran exclusivamente en el apartado Pedidos
-
     return items.sort((a, b) => {
       if (a.isDelivered !== b.isDelivered) {
         return a.isDelivered ? 1 : -1;
       }
       return new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime();
     });
-  }, [data.repairs, data.phoneSales, data.orders, isOwner]);
+  }, [data.repairs]);
 
   const homeFilteredMovements = useMemo(() => {
     const q = homeSearchQuery.trim().toLowerCase();
     if (!q) return unifiedMovements;
     return unifiedMovements.filter((item) => {
       const extra = item.rawRepair
-        ? `${item.rawRepair.clientPhone || ''} ${item.rawRepair.clientAddress || ''} ${item.rawRepair.notes || ''} ${item.rawRepair.receivedState || ''}`
+        ? `${item.rawRepair.clientCedula || ''} ${item.rawRepair.clientPhone || ''} ${item.rawRepair.clientAddress || ''} ${item.rawRepair.notes || ''} ${item.rawRepair.receivedState || ''}`
         : item.rawSale
         ? `${item.rawSale.category || ''} ${item.rawSale.specs || ''} ${item.rawSale.buyerPhone || ''} ${item.rawSale.notes || ''}`
         : item.rawOrder
@@ -3229,14 +3241,57 @@ export default function App() {
       rangeDescription = `Acumulado anual ${yearNum} • Todo el historial activo`;
     }
 
+    // Serie diaria para diagrama de barras estilo ArtPay (últimos 7 días o días del período)
+    const chartBars = [];
+    for (let i = 6; i >= 0; i -= 1) {
+      const dObj = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const dKey = getLocalDayKey(dObj);
+      let dayRepIncome = 0;
+      let daySaleIncome = 0;
+
+      data.repairs.forEach((rep) => {
+        const payments = Array.isArray(rep.payments) ? rep.payments : [];
+        if (payments.length > 0) {
+          payments.forEach((p) => {
+            if (p.date && getLocalDayKey(new Date(p.date)) === dKey) {
+              dayRepIncome += Number(p.amount) || 0;
+            }
+          });
+        } else if (rep.createdAt && getLocalDayKey(new Date(rep.createdAt)) === dKey) {
+          dayRepIncome += Number(rep.deposit) || 0;
+        }
+      });
+
+      data.phoneSales.forEach((sale) => {
+        if (sale.soldAt && getLocalDayKey(new Date(sale.soldAt)) === dKey) {
+          daySaleIncome += Number(sale.salePrice) || 0;
+        }
+      });
+
+      const shortLbl = dObj.toLocaleDateString('es-CO', { day: 'numeric', month: 'short' });
+      chartBars.push({
+        key: dKey,
+        label: shortLbl,
+        repIncome: dayRepIncome,
+        saleIncome: daySaleIncome,
+        total: dayRepIncome + daySaleIncome,
+      });
+    }
+
+    const maxBarValue = Math.max(1, ...chartBars.map((b) => b.total));
+    const repairOnlyIncomeInPeriod = Math.max(0, incomeInPeriod - phoneSalesIncomeInPeriod);
+
     return {
       incomeInPeriod,
+      repairOnlyIncomeInPeriod,
       phoneSalesIncomeInPeriod,
       pendingInPeriod,
       repairsCountInPeriod,
       deliveredInPeriod,
       topWorks,
       rangeDescription,
+      chartBars,
+      maxBarValue,
     };
   }, [data.repairs, data.phoneSales, statsPeriod, currentDayKey]);
 
@@ -4068,7 +4123,7 @@ export default function App() {
     showToast('Producto eliminado del inventario');
   };
 
-  // --- Motor PDF estilo Juan Asoya (Encabezado geométrico oscuro + Tabla + Políticas completas de Garantía y Venta) ---
+  // --- Motor PDF estilo Juan Asoya (Completo: Nombre, Cédula, Número, Precio, Saldo, Políticas y Diagrama) ---
   const generateStyledInvoicePDF = async ({
     docTitle,
     docNumberLabel,
@@ -4078,6 +4133,7 @@ export default function App() {
     clientPhone,
     clientAddress,
     rows,
+    totalServiceValue,
     totalPaid,
     balancePending,
     paymentMethodLabel,
@@ -4094,7 +4150,7 @@ export default function App() {
         .replace(/\(/g, '\\(')
         .replace(/\)/g, '\\)');
 
-    const wrapTextLines = (text, maxChars = 88) => {
+    const wrapTextLines = (text, maxChars = 94) => {
       const words = sanitizeAscii(text).split(/\s+/).filter(Boolean);
       const out = [];
       let cur = '';
@@ -4157,130 +4213,135 @@ export default function App() {
     const logoJpeg = await loadLogoJpegBytes();
     const ops = [];
 
-    // 1. Encabezado oscuro estilo Juan Asoya (y: 726..842)
-    ops.push('0.06 0.09 0.13 rg 0 726 595 116 re f');
-    // Líneas geométricas diagonales sutiles
+    // 1. Encabezado oscuro geométrico estilo Juan Asoya (y: 734..842)
+    ops.push('0.06 0.09 0.13 rg 0 734 595 108 re f');
     ops.push('0.18 0.25 0.33 RG 0.6 w');
     for (let lx = -40; lx <= 260; lx += 16) {
-      ops.push(`${lx} 842 m ${lx + 110} 726 l S`);
+      ops.push(`${lx} 842 m ${lx + 105} 734 l S`);
     }
     for (let rx = 380; rx <= 640; rx += 18) {
-      ops.push(`${rx} 726 m ${rx - 95} 842 l S`);
+      ops.push(`${rx} 734 m ${rx - 90} 842 l S`);
     }
 
     if (logoJpeg) {
-      ops.push('q 46 0 0 46 38 776 cm /Im1 Do Q');
+      ops.push('q 44 0 0 44 38 782 cm /Im1 Do Q');
     }
 
     const shopTitle = sanitizeAscii((data.shopName || 'DUBAN TALLER').toUpperCase());
-    ops.push(`1 1 1 rg BT /F2 11 Tf 38 756 Td (${shopTitle}) Tj ET`);
-    ops.push('0.75 0.84 0.92 rg BT /F1 7.8 Tf 38 742 Td (Venta, Reparacion y Mantenimiento de Dispositivos Electronicos) Tj ET');
+    ops.push(`1 1 1 rg BT /F2 11 Tf 38 764 Td (${shopTitle}) Tj ET`);
+    ops.push('0.75 0.84 0.92 rg BT /F1 7.6 Tf 38 750 Td (Venta, Reparacion y Mantenimiento de Dispositivos Electronicos) Tj ET');
 
-    // Título FACTURA grande a la derecha
-    ops.push(`1 1 1 rg BT /F2 26 Tf 375 796 Td (${sanitizeAscii(docTitle)}) Tj ET`);
-    ops.push(`0.85 0.92 0.98 rg BT /F2 9 Tf 375 776 Td (${sanitizeAscii(docNumberLabel)}) Tj ET`);
-    ops.push(`0.75 0.84 0.92 rg BT /F1 8.5 Tf 375 762 Td (Fecha: ${sanitizeAscii(dateLabel)}) Tj ET`);
+    ops.push(`1 1 1 rg BT /F2 25 Tf 375 798 Td (${sanitizeAscii(docTitle)}) Tj ET`);
+    ops.push(`0.85 0.92 0.98 rg BT /F2 9 Tf 375 780 Td (${sanitizeAscii(docNumberLabel)}) Tj ET`);
+    ops.push(`0.75 0.84 0.92 rg BT /F1 8.4 Tf 375 766 Td (Fecha: ${sanitizeAscii(dateLabel)}) Tj ET`);
     if (data.shopPhone || data.shopAddress) {
       const contactLine = `${data.shopAddress ? data.shopAddress : ''}${data.shopPhone ? ` | Tel: ${data.shopPhone}` : ''}`;
-      ops.push(`0.75 0.84 0.92 rg BT /F1 7.8 Tf 375 748 Td (${sanitizeAscii(contactLine.slice(0, 48))}) Tj ET`);
+      ops.push(`0.75 0.84 0.92 rg BT /F1 7.6 Tf 375 752 Td (${sanitizeAscii(contactLine.slice(0, 50))}) Tj ET`);
     }
 
-    // 2. Información del cliente
-    let y = 702;
-    ops.push('0.06 0.09 0.13 rg BT /F2 10.5 Tf 38 702 Td (INFORMACION DEL CLIENTE) Tj ET');
-    y -= 16;
-    ops.push(`0.1 0.14 0.18 rg BT /F2 9 Tf 38 ${y} Td (NOMBRE:) Tj /F1 9 Tf 105 ${y} Td (${sanitizeAscii(clientName || 'Cliente mostrador')}) Tj ET`);
-    if (clientCedula) {
-      ops.push(`BT /F2 9 Tf 350 ${y} Td (CEDULA:) Tj /F1 9 Tf 402 ${y} Td (${sanitizeAscii(clientCedula)}) Tj ET`);
-    }
-    y -= 14;
-    if (clientPhone) {
-      ops.push(`BT /F2 9 Tf 38 ${y} Td (NUMERO:) Tj /F1 9 Tf 105 ${y} Td (${sanitizeAscii(clientPhone)}) Tj ET`);
-    }
-    if (clientAddress) {
-      ops.push(`BT /F2 9 Tf 260 ${y} Td (DIRECCION:) Tj /F1 9 Tf 322 ${y} Td (${sanitizeAscii(clientAddress.slice(0, 42))}) Tj ET`);
-    }
-    if (clientPhone || clientAddress) y -= 16;
-    else y -= 4;
+    // 2. Cuadro estructurado de Información del Cliente (Nombre, Cédula, Número, Dirección)
+    let y = 714;
+    ops.push('0.06 0.09 0.13 rg BT /F2 10 Tf 38 714 Td (INFORMACION DEL CLIENTE) Tj ET');
+    y -= 8;
+    ops.push(`0.97 0.98 0.99 rg 38 ${y - 34} 519 36 re f`);
+    ops.push(`0.78 0.83 0.88 RG 0.7 w 38 ${y - 34} 519 36 re S`);
+    ops.push(`330 ${y - 34} m 330 ${y + 2} l S`);
+    ops.push(`38 ${y - 16} m 557 ${y - 16} l S`);
 
-    // 3. Tabla estilo Juan Asoya (DESCRIPCION | DETALLE / IMEI | CANT. | VALOR)
-    ops.push(`0.06 0.09 0.13 rg 38 ${y - 6} 519 20 re f`);
-    ops.push(`1 1 1 rg BT /F2 8.5 Tf 46 ${y} Td (DESCRIPCION) Tj 285 ${y} Td (DETALLE / IMEI) Tj 425 ${y} Td (CANT.) Tj 475 ${y} Td (TOTAL) Tj ET`);
-    y -= 22;
+    ops.push(`0.08 0.11 0.15 rg BT /F2 8.6 Tf 45 ${y - 11} Td (NOMBRE:) Tj /F1 8.6 Tf 96 ${y - 11} Td (${sanitizeAscii((clientName || 'Cliente mostrador').slice(0, 38))}) Tj ET`);
+    ops.push(`BT /F2 8.6 Tf 338 ${y - 11} Td (CEDULA / NIT:) Tj /F1 8.6 Tf 410 ${y - 11} Td (${sanitizeAscii(clientCedula || 'No registrada')}) Tj ET`);
+    ops.push(`BT /F2 8.6 Tf 45 ${y - 29} Td (NUMERO:) Tj /F1 8.6 Tf 96 ${y - 29} Td (${sanitizeAscii(clientPhone || 'No registrado')}) Tj ET`);
+    ops.push(`BT /F2 8.6 Tf 338 ${y - 29} Td (DIRECCION:) Tj /F1 8.6 Tf 396 ${y - 29} Td (${sanitizeAscii((clientAddress || 'En taller').slice(0, 26))}) Tj ET`);
+    y -= 48;
+
+    // 3. Tabla estilo Juan Asoya (DESCRIPCION | DETALLE / IMEI | PRECIO | TOTAL)
+    ops.push(`0.06 0.09 0.13 rg 38 ${y - 5} 519 19 re f`);
+    ops.push(`1 1 1 rg BT /F2 8.2 Tf 45 ${y + 1} Td (DESCRIPCION DEL EQUIPO / SERVICIO) Tj 285 ${y + 1} Td (DETALLE / IMEI) Tj 415 ${y + 1} Td (PRECIO) Tj 485 ${y + 1} Td (TOTAL) Tj ET`);
+    y -= 20;
 
     rows.forEach((r) => {
       const descSafe = sanitizeAscii(r.description || '').slice(0, 44);
-      const detSafe = sanitizeAscii(r.detail || '-').slice(0, 24);
-      const qtySafe = sanitizeAscii(String(r.qty || '1'));
+      const detSafe = sanitizeAscii(r.detail || '-').slice(0, 22);
+      const priceSafe = sanitizeAscii(r.priceText || r.totalText || '');
       const valSafe = sanitizeAscii(r.totalText || '');
-      ops.push(`0.08 0.11 0.15 rg BT /F1 8.8 Tf 46 ${y} Td (${descSafe}) Tj 285 ${y} Td (${detSafe}) Tj 432 ${y} Td (${qtySafe}) Tj 475 ${y} Td (${valSafe}) Tj ET`);
-      ops.push(`0.82 0.86 0.90 RG 0.5 w 38 ${y - 6} m 557 ${y - 6} l S`);
-      y -= 18;
+      ops.push(`0.08 0.11 0.15 rg BT /F1 8.5 Tf 45 ${y} Td (${descSafe}) Tj 285 ${y} Td (${detSafe}) Tj 415 ${y} Td (${priceSafe}) Tj 485 ${y} Td (${valSafe}) Tj ET`);
+      ops.push(`0.82 0.86 0.90 RG 0.5 w 38 ${y - 5} m 557 ${y - 5} l S`);
+      y -= 17;
     });
 
-    // Totales y barra negra TOTAL
-    y -= 4;
+    // 4. Desglose completo de valores (Precio total, Abonado, Saldo pendiente, Total)
+    y -= 3;
+    const baseTotal = Number(totalServiceValue) || Number(totalPaid) || 0;
     if (paymentMethodLabel) {
-      ops.push(`0.15 0.2 0.25 rg BT /F1 8.5 Tf 38 ${y} Td (Forma de pago: ${sanitizeAscii(paymentMethodLabel)}) Tj ET`);
+      ops.push(`0.15 0.2 0.25 rg BT /F2 8.3 Tf 38 ${y} Td (Forma de pago:) Tj /F1 8.3 Tf 108 ${y} Td (${sanitizeAscii(paymentMethodLabel)}) Tj ET`);
     }
-    ops.push(`0.1 0.14 0.18 rg BT /F2 9 Tf 375 ${y} Td (Abonado / Pagado:) Tj /F1 9 Tf 475 ${y} Td (${sanitizeAscii(formatMoney(totalPaid))}) Tj ET`);
-    y -= 18;
+    ops.push(`0.1 0.14 0.18 rg BT /F2 8.6 Tf 365 ${y} Td (Precio / Valor total:) Tj /F1 8.6 Tf 485 ${y} Td (${sanitizeAscii(formatMoney(baseTotal))}) Tj ET`);
+    y -= 14;
 
-    ops.push(`0.06 0.09 0.13 rg 365 ${y - 5} 192 20 re f`);
-    const finalLabel = balancePending > 0 ? 'SALDO PENDIENTE' : 'TOTAL PAGADO';
+    ops.push(`0.1 0.14 0.18 rg BT /F2 8.6 Tf 365 ${y} Td (Total abonado / pagado:) Tj /F1 8.6 Tf 485 ${y} Td (${sanitizeAscii(formatMoney(totalPaid))}) Tj ET`);
+    y -= 17;
+
+    ops.push(`0.06 0.09 0.13 rg 358 ${y - 5} 199 19 re f`);
+    const finalLabel = balancePending > 0 ? 'SALDO PENDIENTE:' : 'TOTAL CANCELADO:';
     const finalVal = balancePending > 0 ? formatMoney(balancePending) : formatMoney(totalPaid);
-    ops.push(`1 1 1 rg BT /F2 9.5 Tf 375 ${y + 1} Td (${finalLabel}) Tj 475 ${y + 1} Td (${sanitizeAscii(finalVal)}) Tj ET`);
-    y -= 24;
+    ops.push(`1 1 1 rg BT /F2 9 Tf 366 ${y + 1} Td (${finalLabel}) Tj 485 ${y + 1} Td (${sanitizeAscii(finalVal)}) Tj ET`);
+    y -= 20;
 
-    // 4. Condiciones de Garantía y Políticas de Venta
-    ops.push(`0.06 0.09 0.13 rg BT /F2 9.2 Tf 38 ${y} Td (CONDICIONES DE GARANTIA) Tj ET`);
-    y -= 12;
+    // 5. Condiciones de Garantía y Políticas de Venta completas
+    ops.push(`0.06 0.09 0.13 rg BT /F2 8.8 Tf 38 ${y} Td (CONDICIONES DE GARANTIA) Tj ET`);
+    y -= 11;
     const warrantyIntro = warrantyMonthsLabel
-      ? `El equipo cuenta con una garantia de (${warrantyMonthsLabel}) mes(es) a partir de la fecha de entrega. La garantia cubre unicamente fallas de funcionamiento atribuibles al equipo o defectos de fabrica.`
-      : 'El servicio cuenta con garantia de 20 dias despues de la entrega unicamente sobre el trabajo realizado o defectos de fabrica del repuesto instalado.';
-    wrapTextLines(warrantyIntro, 96).forEach((ln) => {
-      ops.push(`0.15 0.2 0.25 rg BT /F1 7.6 Tf 38 ${y} Td (${ln}) Tj ET`);
-      y -= 10;
+      ? `El equipo cuenta con una garantia de (${warrantyMonthsLabel}) mes(es) a partir de la fecha de entrega. La garantia cubre unicamente fallas de funcionamiento atribuibles al equipo o defectos de fabrica, siempre que el dispositivo haya sido utilizado correctamente.`
+      : 'El servicio cuenta con garantia de 20 dias a partir de la fecha de entrega. La garantia cubre unicamente fallas atribuibles al trabajo realizado o defectos de fabrica del repuesto instalado.';
+    wrapTextLines(warrantyIntro, 98).forEach((ln) => {
+      ops.push(`0.15 0.2 0.25 rg BT /F1 7.3 Tf 38 ${y} Td (${ln}) Tj ET`);
+      y -= 9.5;
     });
 
-    y -= 2;
-    ops.push(`0.06 0.09 0.13 rg BT /F2 7.8 Tf 38 ${y} Td (La garantia NO aplica en los siguientes casos:) Tj ET`);
-    y -= 10;
+    y -= 1;
+    ops.push(`0.06 0.09 0.13 rg BT /F2 7.5 Tf 38 ${y} Td (La garantia NO aplica en los siguientes casos:) Tj ET`);
+    y -= 9.5;
     INVOICE_WARRANTY_NO_CASES.forEach((item) => {
-      wrapTextLines(`* ${item}`, 98).forEach((ln) => {
-        ops.push(`0.18 0.22 0.27 rg BT /F1 7.2 Tf 42 ${y} Td (${ln}) Tj ET`);
-        y -= 9.2;
+      wrapTextLines(`* ${item}`, 102).forEach((ln) => {
+        ops.push(`0.18 0.22 0.27 rg BT /F1 7 Tf 42 ${y} Td (${ln}) Tj ET`);
+        y -= 8.8;
       });
     });
 
     if (includeSalePolicies) {
-      y -= 4;
-      ops.push(`0.06 0.09 0.13 rg BT /F2 8.2 Tf 38 ${y} Td (POLITICAS DE VENTA) Tj ET`);
-      y -= 10;
+      y -= 3;
+      ops.push(`0.06 0.09 0.13 rg BT /F2 7.8 Tf 38 ${y} Td (POLITICAS DE VENTA) Tj ET`);
+      y -= 9.5;
       INVOICE_SALE_POLICIES.forEach((pol) => {
-        wrapTextLines(`* ${pol}`, 98).forEach((ln) => {
-          ops.push(`0.18 0.22 0.27 rg BT /F1 7.2 Tf 42 ${y} Td (${ln}) Tj ET`);
-          y -= 9.2;
+        wrapTextLines(`* ${pol}`, 102).forEach((ln) => {
+          ops.push(`0.18 0.22 0.27 rg BT /F1 7 Tf 42 ${y} Td (${ln}) Tj ET`);
+          y -= 8.8;
         });
       });
     }
 
-    // 5. Declaración y bloque inferior estilo Juan Asoya (Contacto / Pago / Firma)
-    y -= 5;
-    ops.push(`0.06 0.09 0.13 rg BT /F2 8 Tf 38 ${y} Td (DECLARACION:) Tj /F1 7.3 Tf 108 ${y} Td (Con mi firma certifico que recibi el equipo en buen estado y acepto las condiciones establecidas.) Tj ET`);
+    // 6. Declaración y bloque inferior estilo Juan Asoya (Contacto / Pago / Firma)
+    y -= 4;
+    wrapTextLines(
+      'DECLARACION: Con mi firma certifico que recibi el equipo descrito anteriormente en buen estado, con sus respectivos accesorios (si aplica), y acepto las condiciones de venta y garantia establecidas en este documento.',
+      102
+    ).forEach((ln) => {
+      ops.push(`0.08 0.11 0.15 rg BT /F1 7.1 Tf 38 ${y} Td (${ln}) Tj ET`);
+      y -= 8.8;
+    });
 
-    const footerY = Math.max(54, y - 34);
-    ops.push(`0.06 0.09 0.13 rg BT /F2 8.5 Tf 38 ${footerY + 14} Td (CONTACTO) Tj 225 ${footerY + 14} Td (INFORMACION DE PAGO) Tj 435 ${footerY + 14} Td (FIRMA CLIENTE / TALLER) Tj ET`);
-    const socialTxt = sanitizeAscii(data.shopSocial || data.shopPhone || 'Duban Taller');
+    const footerY = Math.max(44, y - 24);
+    ops.push(`0.06 0.09 0.13 rg BT /F2 8 Tf 38 ${footerY + 12} Td (CONTACTO) Tj 225 ${footerY + 12} Td (INFORMACION DE PAGO) Tj 435 ${footerY + 12} Td (FIRMA CLIENTE / TALLER) Tj ET`);
+    const socialTxt = sanitizeAscii(`${data.shopSocial || ''} ${data.shopPhone ? `Tel: ${data.shopPhone}` : ''}`.trim() || 'Duban Taller');
     const bankTxt = sanitizeAscii(data.shopBankInfo || 'Efectivo / Transferencia');
-    ops.push(`0.18 0.22 0.27 rg BT /F1 7.6 Tf 38 ${footerY + 2} Td (${socialTxt.slice(0, 32)}) Tj 225 ${footerY + 2} Td (${bankTxt.slice(0, 34)}) Tj ET`);
+    ops.push(`0.18 0.22 0.27 rg BT /F1 7.4 Tf 38 ${footerY + 1} Td (${socialTxt.slice(0, 34)}) Tj 225 ${footerY + 1} Td (${bankTxt.slice(0, 34)}) Tj ET`);
     ops.push(`0.2 0.25 0.3 RG 0.8 w 430 ${footerY} m 555 ${footerY} l S`);
 
     // Franja geométrica inferior estilo Juan Asoya
-    ops.push('0.06 0.09 0.13 rg 0 0 595 26 re f');
+    ops.push('0.06 0.09 0.13 rg 0 0 595 22 re f');
     ops.push('0.2 0.28 0.36 RG 0.6 w');
     for (let bx = 0; bx <= 595; bx += 18) {
-      ops.push(`${bx} 0 m ${bx + 26} 26 l S`);
+      ops.push(`${bx} 0 m ${bx + 22} 22 l S`);
     }
 
     const streamData = ops.join('\n');
@@ -4360,7 +4421,7 @@ export default function App() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  // --- Descargar PDF tipo Factura para Reparación ---
+  // --- Descargar / Compartir PDF tipo Factura para Reparación ---
   const handleDownloadInvoicePDF = async (rep) => {
     if (!rep) return;
     const trayObj = (data.trayOptions || INITIAL_TRAY_OPTIONS).find(
@@ -4382,18 +4443,19 @@ export default function App() {
         {
           description: `${rep.deviceModel} - ${rep.workDescription}`,
           detail: trayObj ? trayObj.label : 'Con bandeja',
-          qty: '1',
+          priceText: formatMoney(total),
           totalText: formatMoney(total),
         },
         rep.receivedState
           ? {
               description: `Estado recibido: ${rep.receivedState}`,
               detail: rep.notes || '-',
-              qty: '-',
+              priceText: '-',
               totalText: '-',
             }
           : null,
       ].filter(Boolean),
+      totalServiceValue: total,
       totalPaid: paid,
       balancePending: balance,
       paymentMethodLabel: balance > 0 ? 'Abono parcial / Saldo pendiente' : 'Cancelado en su totalidad',
@@ -4403,7 +4465,7 @@ export default function App() {
     });
   };
 
-  // --- Descargar PDF tipo Factura para Venta de Producto ---
+  // --- Descargar / Compartir PDF tipo Factura para Venta de Producto ---
   const handleDownloadSaleInvoicePDF = async (sale) => {
     if (!sale) return;
     const priceVal = Number(sale.salePrice) || 0;
@@ -4421,10 +4483,11 @@ export default function App() {
         {
           description: `${sale.model}${sale.color ? ` / ${sale.color}` : ''}${sale.specs ? ` (${sale.specs})` : ''}`,
           detail: sale.imei ? `IMEI: ${sale.imei}` : sale.category || 'Producto',
-          qty: '1',
+          priceText: formatMoney(priceVal),
           totalText: formatMoney(priceVal),
         },
       ],
+      totalServiceValue: priceVal,
       totalPaid: priceVal,
       balancePending: 0,
       paymentMethodLabel: sale.paymentMethod || 'Pago en efectivo',
@@ -4432,6 +4495,139 @@ export default function App() {
       includeSalePolicies: true,
       fileName: `Factura-Venta-DubanTaller-${docNum}.pdf`,
     });
+  };
+
+  // --- Descargar / Compartir PDF completo de Estadísticas (solo Administrador) ---
+  const handleDownloadStatsPDF = async () => {
+    if (!isOwner) return;
+    const sanitizeAscii = (str) =>
+      String(str || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^\x20-\x7E]/g, ' ')
+        .replace(/\\/g, '\\\\')
+        .replace(/\(/g, '\\(')
+        .replace(/\)/g, '\\)');
+
+    const ops = [];
+    // Encabezado oscuro estilo Juan Asoya
+    ops.push('0.06 0.09 0.13 rg 0 742 595 100 re f');
+    ops.push('1 1 1 rg BT /F2 20 Tf 38 796 Td (REPORTE DE ESTADISTICAS) Tj ET');
+    ops.push(`0.75 0.88 0.98 rg BT /F2 10 Tf 38 778 Td (${sanitizeAscii((data.shopName || 'DUBAN TALLER').toUpperCase())}) Tj ET`);
+    ops.push(`0.8 0.86 0.92 rg BT /F1 9 Tf 38 762 Td (Periodo: ${sanitizeAscii(periodStats.rangeDescription)}) Tj ET`);
+    ops.push(`0.7 0.78 0.86 rg BT /F1 8 Tf 38 749 Td (Generado: ${sanitizeAscii(formatDateTimeLabel(new Date().toISOString()))}) Tj ET`);
+
+    let y = 716;
+    ops.push('0.06 0.09 0.13 rg BT /F2 11 Tf 38 716 Td (RESUMEN FINANCIERO Y OPERATIVO) Tj ET');
+    y -= 18;
+
+    const kpiRows = [
+      ['Ingresos totales del periodo:', formatMoney(periodStats.incomeInPeriod)],
+      ['Ingresos por reparaciones:', formatMoney(periodStats.repairOnlyIncomeInPeriod)],
+      ['Ingresos por ventas de productos:', formatMoney(periodStats.phoneSalesIncomeInPeriod)],
+      ['Saldo pendiente por cobrar:', formatMoney(periodStats.pendingInPeriod)],
+      ['Arreglos recibidos en periodo:', `${periodStats.repairsCountInPeriod} (${periodStats.deliveredInPeriod} listos/entregados)`],
+      ['Total recaudado historico activo:', formatMoney(summaryMetrics.totalCollectedAll)],
+      ['Equipos actualmente en taller:', `${summaryMetrics.activeRepairsCount} equipos`],
+    ];
+
+    kpiRows.forEach(([lbl, val]) => {
+      ops.push(`0.12 0.16 0.22 rg BT /F2 9.5 Tf 42 ${y} Td (${sanitizeAscii(lbl)}) Tj /F1 9.5 Tf 260 ${y} Td (${sanitizeAscii(val)}) Tj ET`);
+      ops.push(`0.85 0.89 0.93 RG 0.5 w 38 ${y - 5} m 557 ${y - 5} l S`);
+      y -= 18;
+    });
+
+    // Diagrama de barras en el PDF (últimos 7 días)
+    y -= 12;
+    ops.push('0.06 0.09 0.13 rg BT /F2 11 Tf 38 ' + y + ' Td (DIAGRAMA DE INGRESOS - ULTIMOS 7 DIAS) Tj ET');
+    y -= 115;
+    const chartBaseY = y;
+    const chartMaxH = 92;
+    ops.push(`0.96 0.98 1 rg 38 ${chartBaseY - 18} 519 ${chartMaxH + 34} re f`);
+    ops.push(`0.8 0.86 0.92 RG 0.6 w 38 ${chartBaseY - 18} 519 ${chartMaxH + 34} re S`);
+
+    periodStats.chartBars.forEach((bar, idx) => {
+      const bx = 58 + idx * 70;
+      const barH = Math.max(4, Math.round((bar.total / periodStats.maxBarValue) * chartMaxH));
+      ops.push(`0.01 0.52 0.78 rg ${bx} ${chartBaseY} 38 ${barH} re f`);
+      ops.push(`0.1 0.15 0.22 rg BT /F1 7.2 Tf ${bx} ${chartBaseY - 11} Td (${sanitizeAscii(bar.label)}) Tj ET`);
+      if (bar.total > 0) {
+        const shortVal = `$${Math.round(bar.total / 1000)}k`;
+        ops.push(`0.01 0.41 0.63 rg BT /F2 7 Tf ${bx + 2} ${chartBaseY + barH + 3} Td (${shortVal}) Tj ET`);
+      }
+    });
+
+    y = chartBaseY - 38;
+    ops.push(`0.06 0.09 0.13 rg BT /F2 11 Tf 38 ${y} Td (ARREGLOS MAS FRECUENTES) Tj ET`);
+    y -= 16;
+    if (periodStats.topWorks.length === 0) {
+      ops.push(`0.3 0.35 0.4 rg BT /F1 9 Tf 42 ${y} Td (Sin arreglos registrados en este periodo.) Tj ET`);
+    } else {
+      periodStats.topWorks.slice(0, 14).forEach(([wName, cnt]) => {
+        if (y < 45) return;
+        ops.push(`0.12 0.16 0.22 rg BT /F1 9 Tf 42 ${y} Td (- ${sanitizeAscii(wName).slice(0, 58)}) Tj /F2 9 Tf 460 ${y} Td (${cnt} eq.) Tj ET`);
+        y -= 15;
+      });
+    }
+
+    const streamData = ops.join('\n');
+    const encoder = new TextEncoder();
+    const chunks = [];
+    const offsets = [0];
+    let byteCursor = 0;
+    const pushStr = (s) => {
+      const b = encoder.encode(s);
+      chunks.push(b);
+      byteCursor += b.length;
+    };
+
+    pushStr('%PDF-1.4\n');
+    offsets[1] = byteCursor;
+    pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+    offsets[2] = byteCursor;
+    pushStr('2 0 obj\n<< /Type /Pages /Kids [5 0 R] /Count 1 >>\nendobj\n');
+    offsets[3] = byteCursor;
+    pushStr('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
+    offsets[4] = byteCursor;
+    pushStr('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n');
+    offsets[5] = byteCursor;
+    pushStr('5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>\nendobj\n');
+    offsets[6] = byteCursor;
+    pushStr(`6 0 obj\n<< /Length ${streamData.length} >>\nstream\n${streamData}\nendstream\nendobj\n`);
+    const xrefPos = byteCursor;
+    pushStr(`xref\n0 7\n0000000000 65535 f \n`);
+    for (let id = 1; id < 7; id += 1) {
+      pushStr(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
+    }
+    pushStr(`trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`);
+
+    const bytes = new Uint8Array(byteCursor);
+    let pos = 0;
+    chunks.forEach((c) => {
+      bytes.set(c, pos);
+      pos += c.length;
+    });
+
+    const fileName = `Estadisticas-DubanTaller-${getStampFilePart(new Date())}.pdf`;
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    try {
+      const file = new File([blob], fileName, { type: 'application/pdf' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: fileName });
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   // --- Exportar / Importar Respaldo JSON ---
@@ -5410,7 +5606,12 @@ export default function App() {
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {homeFilteredMovements.slice(0, 4).map((mov) => {
+                {homeFilteredMovements.slice(0, 4).map((mov, idx, arr) => {
+                  const curDay = getLocalDayKey(new Date(mov.date || Date.now()));
+                  const prevDay =
+                    idx > 0 ? getLocalDayKey(new Date(arr[idx - 1].date || Date.now())) : null;
+                  const showDateDivider = idx === 0 || curDay !== prevDay;
+
                   if (mov.kind === 'reparacion' && mov.rawRepair) {
                     const rep = mov.rawRepair;
                     const statusMeta =
@@ -5429,8 +5630,34 @@ export default function App() {
                     const warrantyDaysLeft = getRemainingWarrantyDays(rep);
 
                     return (
+                      <React.Fragment key={mov.uid}>
+                        {showDateDivider && (
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              marginTop: idx === 0 ? '2px' : '6px',
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontSize: '11px',
+                                fontWeight: 800,
+                                color: theme.accentGreenText,
+                                background: theme.accentGreenSoft,
+                                border: `1px solid ${theme.borderStrong}`,
+                                padding: '3px 10px',
+                                borderRadius: '999px',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {formatDateDividerLabel(mov.date)}
+                            </span>
+                            <div style={{ flex: 1, height: '1px', backgroundColor: theme.border }} />
+                          </div>
+                        )}
                       <div
-                        key={mov.uid}
                         onClick={() => {
                           setSelectedRepairDetail(rep);
                           setExtraDepositInput('');
@@ -5587,6 +5814,7 @@ export default function App() {
                               abono: formatMoney(paid),
                               saldo: formatMoney(pending),
                               saldo_texto: pending > 0 ? ` Saldo pendiente: ${formatMoney(pending)}.` : '',
+                              resumen_auto: `Equipo: ${rep.deviceModel} - ${rep.workDescription} (Orden #${rep.orderNumber})${pending > 0 ? ` • Saldo: ${formatMoney(pending)}` : ''}`,
                             }
                           );
                           const waUrl =
@@ -5704,6 +5932,7 @@ export default function App() {
                           );
                         })()}
                       </div>
+                      </React.Fragment>
                     );
                   }
 
@@ -6031,7 +6260,12 @@ export default function App() {
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {filteredMovements.map((mov) => {
+                {filteredMovements.map((mov, idx, arr) => {
+                  const curDay = getLocalDayKey(new Date(mov.date || Date.now()));
+                  const prevDay =
+                    idx > 0 ? getLocalDayKey(new Date(arr[idx - 1].date || Date.now())) : null;
+                  const showDateDivider = idx === 0 || curDay !== prevDay;
+
                   if (mov.kind === 'reparacion' && mov.rawRepair) {
                     const rep = mov.rawRepair;
                     const statusMeta =
@@ -6047,8 +6281,34 @@ export default function App() {
                     const warrantyDaysLeft = getRemainingWarrantyDays(rep);
 
                     return (
+                      <React.Fragment key={mov.uid}>
+                        {showDateDivider && (
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              marginTop: idx === 0 ? '2px' : '6px',
+                            }}
+                          >
+                            <span
+                              style={{
+                                fontSize: '11px',
+                                fontWeight: 800,
+                                color: theme.accentGreenText,
+                                background: theme.accentGreenSoft,
+                                border: `1px solid ${theme.borderStrong}`,
+                                padding: '3px 10px',
+                                borderRadius: '999px',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {formatDateDividerLabel(mov.date)}
+                            </span>
+                            <div style={{ flex: 1, height: '1px', backgroundColor: theme.border }} />
+                          </div>
+                        )}
                       <div
-                        key={mov.uid}
                         onClick={() => {
                           setSelectedRepairDetail(rep);
                           setExtraDepositInput('');
@@ -6157,6 +6417,7 @@ export default function App() {
                           </button>
                         </div>
                       </div>
+                      </React.Fragment>
                     );
                   }
 
@@ -7350,25 +7611,30 @@ export default function App() {
         {/* ================= PESTAÑA 3: PRODUCTOS EN VENTA ================= */}
         {activeTab === 'celulares' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <div>
                 <h2 style={{ fontSize: '19px', fontWeight: 800, margin: 0 }}>Productos</h2>
                 <p style={{ fontSize: '12px', color: theme.textSecondary, margin: '3px 0 0' }}>
-                  Celulares, scooters, aires, bafles y equipos en venta
+                  {summaryMetrics.availablePhonesCount} disponibles • {data.phoneSales.length} vendidos
                 </p>
               </div>
-              <span
+              <button
+                type="button"
+                onClick={() => setShowProductSalesMovementsModal(true)}
                 style={{
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  padding: '4px 10px',
-                  borderRadius: '999px',
+                  padding: '8px 11px',
+                  borderRadius: '11px',
+                  border: `1.5px solid ${theme.accentGreenBright}`,
                   background: theme.accentGreenSoft,
                   color: theme.accentGreenText,
+                  fontSize: '11.5px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
                 }}
               >
-                {summaryMetrics.availablePhonesCount} disponibles
-              </span>
+                Ver movimientos de ventas ({data.phoneSales.length})
+              </button>
             </div>
 
             {phoneFormError && (
@@ -7760,43 +8026,62 @@ export default function App() {
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '4px' }}>
-                {[
-                  { id: 'hoy', label: 'Hoy' },
-                  { id: 'semana', label: '7d' },
-                  { id: 'mes', label: 'Mes' },
-                  { id: 'todo', label: 'Todo' },
-                ].map((p) => {
-                  const active = statsPeriod === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setStatsPeriod(p.id)}
-                      style={{
-                        padding: '6px 8px',
-                        borderRadius: '9px',
-                        border: active ? `1.5px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
-                        backgroundColor: active ? theme.accentGreenSoft : theme.cardSubtle,
-                        color: active ? theme.accentGreenText : theme.textSecondary,
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {p.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <button
+                type="button"
+                onClick={handleDownloadStatsPDF}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: '11px',
+                  border: 'none',
+                  background: theme.iconCircleBg,
+                  color: '#FFFFFF',
+                  fontSize: '11.5px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Descargar PDF
+              </button>
             </div>
 
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '5px' }}>
+              {[
+                { id: 'hoy', label: 'Hoy' },
+                { id: 'semana', label: '7 días' },
+                { id: 'mes', label: 'Mes' },
+                { id: 'todo', label: 'Anual / Todo' },
+              ].map((p) => {
+                const active = statsPeriod === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setStatsPeriod(p.id)}
+                    style={{
+                      padding: '8px 6px',
+                      borderRadius: '10px',
+                      border: active ? `1.5px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                      backgroundColor: active ? theme.accentGreenSoft : theme.cardSubtle,
+                      color: active ? theme.accentGreenText : theme.textSecondary,
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Tarjetas KPI principales */}
             <section
               style={{
                 background: theme.card,
                 border: `1px solid ${theme.border}`,
                 borderRadius: '18px',
-                padding: '16px',
+                padding: '15px',
                 display: 'grid',
                 gridTemplateColumns: '1fr 1fr',
                 gap: '10px',
@@ -7843,7 +8128,7 @@ export default function App() {
                 }}
               >
                 <div style={{ fontSize: '11px', color: theme.textSecondary, marginBottom: '4px' }}>
-                  Ventas de celulares
+                  Ventas de productos
                 </div>
                 <div style={{ fontSize: '17px', fontWeight: 800, color: theme.accentGreenText }}>
                   {renderMoney(periodStats.phoneSalesIncomeInPeriod)}
@@ -7865,6 +8150,169 @@ export default function App() {
                   {periodStats.repairsCountInPeriod} ({periodStats.deliveredInPeriod} listos)
                 </div>
               </div>
+            </section>
+
+            {/* Diagrama de barras estilo ArtPay (Ingresos diarios de últimos 7 días) */}
+            <section
+              style={{
+                background: theme.card,
+                border: `1px solid ${theme.borderStrong}`,
+                borderRadius: '18px',
+                padding: '16px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <div>
+                  <div style={{ fontSize: '14px', fontWeight: 800 }}>Ingresos últimos 7 días</div>
+                  <div style={{ fontSize: '11px', color: theme.textSecondary }}>
+                    Comparativa diaria de arreglos y ventas
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '10.5px' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: theme.accentGreenText, fontWeight: 700 }}>
+                    <span style={{ width: '8px', height: '8px', borderRadius: '2px', backgroundColor: theme.accentGreenBright, display: 'inline-block' }} />
+                    Arreglos
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#34D399', fontWeight: 700 }}>
+                    <span style={{ width: '8px', height: '8px', borderRadius: '2px', backgroundColor: '#34D399', display: 'inline-block' }} />
+                    Ventas
+                  </span>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(7, 1fr)',
+                  gap: '6px',
+                  alignItems: 'end',
+                  height: '145px',
+                  paddingTop: '18px',
+                  paddingBottom: '4px',
+                  borderBottom: `1px solid ${theme.border}`,
+                }}
+              >
+                {periodStats.chartBars.map((bar) => {
+                  const repPct = Math.round((bar.repIncome / periodStats.maxBarValue) * 100);
+                  const salePct = Math.round((bar.saleIncome / periodStats.maxBarValue) * 100);
+                  const isToday = bar.key === currentDayKey;
+                  const shortTop =
+                    bar.total >= 1000000
+                      ? `${(bar.total / 1000000).toFixed(1)}M`
+                      : bar.total >= 1000
+                      ? `${Math.round(bar.total / 1000)}k`
+                      : bar.total > 0
+                      ? `${bar.total}`
+                      : '';
+
+                  return (
+                    <div
+                      key={bar.key}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'flex-end',
+                        height: '100%',
+                        gap: '4px',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: '9.5px',
+                          fontWeight: 800,
+                          color: isToday ? theme.accentGreenText : theme.textMuted,
+                          minHeight: '12px',
+                        }}
+                      >
+                        {hideAmounts && bar.total > 0 ? '••' : shortTop}
+                      </span>
+
+                      <div
+                        style={{
+                          width: '100%',
+                          maxWidth: '28px',
+                          height: '92px',
+                          backgroundColor: theme.cardSubtle,
+                          borderRadius: '8px',
+                          padding: '2px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          justifyContent: 'flex-end',
+                          gap: '2px',
+                          border: isToday ? `1px solid ${theme.accentGreenBright}` : `1px solid ${theme.border}`,
+                        }}
+                      >
+                        {salePct > 0 && (
+                          <div
+                            style={{
+                              width: '100%',
+                              height: `${Math.max(6, salePct)}%`,
+                              backgroundColor: '#34D399',
+                              borderRadius: '5px',
+                              transition: `height 0.4s ${iosEase}`,
+                            }}
+                          />
+                        )}
+                        {repPct > 0 && (
+                          <div
+                            style={{
+                              width: '100%',
+                              height: `${Math.max(6, repPct)}%`,
+                              background: theme.iconCircleBg,
+                              borderRadius: '5px',
+                              transition: `height 0.4s ${iosEase}`,
+                            }}
+                          />
+                        )}
+                      </div>
+
+                      <span
+                        style={{
+                          fontSize: '10px',
+                          fontWeight: isToday ? 800 : 600,
+                          color: isToday ? theme.accentGreenText : theme.textSecondary,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {bar.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Barra comparativa Arreglos vs Ventas en el período seleccionado */}
+              {periodStats.incomeInPeriod > 0 && (() => {
+                const repShare = Math.round(
+                  (periodStats.repairOnlyIncomeInPeriod / periodStats.incomeInPeriod) * 100
+                );
+                const saleShare = Math.max(0, 100 - repShare);
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: theme.textSecondary }}>
+                      <span>Arreglos: <strong>{repShare}%</strong></span>
+                      <span>Ventas: <strong>{saleShare}%</strong></span>
+                    </div>
+                    <div
+                      style={{
+                        width: '100%',
+                        height: '10px',
+                        borderRadius: '999px',
+                        backgroundColor: theme.cardSubtle,
+                        overflow: 'hidden',
+                        display: 'flex',
+                      }}
+                    >
+                      <div style={{ width: `${repShare}%`, background: theme.iconCircleBg, height: '100%' }} />
+                      <div style={{ width: `${saleShare}%`, backgroundColor: '#34D399', height: '100%' }} />
+                    </div>
+                  </div>
+                );
+              })()}
             </section>
 
             <section
@@ -8969,27 +9417,146 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <div style={{ fontSize: '12px', fontWeight: 800, color: theme.accentGreenText }}>
-                      Mensajes predeterminados de WhatsApp
+                  <div style={{ borderTop: `1px solid ${theme.border}`, paddingTop: '10px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <div>
+                        <div style={{ fontSize: '12.5px', fontWeight: 800, color: theme.accentGreenText }}>
+                          Mensaje predeterminado de WhatsApp
+                        </div>
+                        <div style={{ fontSize: '10.5px', color: theme.textSecondary }}>
+                          Escribe el texto que quieras; aunque borres etiquetas, el nombre del cliente y datos del equipo se incluyen automáticamente.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setData((prev) => ({
+                            ...prev,
+                            waRepairTemplate: DEFAULT_DATA.waRepairTemplate,
+                            waSaleTemplate: DEFAULT_DATA.waSaleTemplate,
+                          }));
+                          showToast('Mensajes restaurados al predeterminado');
+                        }}
+                        style={{
+                          padding: '5px 9px',
+                          borderRadius: '8px',
+                          border: `1px solid ${theme.borderStrong}`,
+                          background: theme.cardSubtle,
+                          color: theme.textSecondary,
+                          fontSize: '10.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        Restaurar
+                      </button>
                     </div>
-                    <div>
-                      <label style={{ fontSize: '10.5px', color: theme.textSecondary, display: 'block', marginBottom: '3px' }}>
-                        Mensaje para equipo listo (variables: {'{cliente}'}, {'{equipo}'}, {'{trabajo}'}, {'{orden}'}, {'{saldo_texto}'})
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                      <label style={{ fontSize: '11px', fontWeight: 700, color: theme.textPrimary }}>
+                        1. Cuando un equipo está Listo (Taller):
                       </label>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                        {[
+                          { tag: '{cliente}', label: '+ Cliente' },
+                          { tag: '{equipo}', label: '+ Celular' },
+                          { tag: '{trabajo}', label: '+ Arreglo' },
+                          { tag: '{orden}', label: '+ # Orden' },
+                          { tag: '{saldo_texto}', label: '+ Saldo' },
+                        ].map((chip) => (
+                          <button
+                            key={chip.tag}
+                            type="button"
+                            onClick={() =>
+                              setData((prev) => ({
+                                ...prev,
+                                waRepairTemplate: `${(prev.waRepairTemplate || '').trim()} ${chip.tag}`.trim(),
+                              }))
+                            }
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: '999px',
+                              border: `1px solid ${theme.accentGreenBright}`,
+                              background: theme.accentGreenSoft,
+                              color: theme.accentGreenText,
+                              fontSize: '10.5px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {chip.label}
+                          </button>
+                        ))}
+                      </div>
                       <textarea
                         rows={2}
+                        placeholder="Ej: te avisamos que tu equipo ya está listo para recoger."
                         value={data.waRepairTemplate || ''}
                         onChange={(e) => setData((prev) => ({ ...prev, waRepairTemplate: e.target.value }))}
                         style={{ ...baseInputStyle, resize: 'vertical' }}
                       />
+                      <div
+                        style={{
+                          fontSize: '10.5px',
+                          color: theme.textSecondary,
+                          backgroundColor: theme.cardSubtle,
+                          border: `1px solid ${theme.border}`,
+                          borderRadius: '9px',
+                          padding: '6px 9px',
+                        }}
+                      >
+                        <strong>Vista previa:</strong>{' '}
+                        {formatCustomWhatsAppMessage(data.waRepairTemplate, {
+                          cliente: 'Carlos Pérez',
+                          taller: data.shopName || 'Duban Taller',
+                          equipo: 'iPhone 13',
+                          trabajo: 'Cambio de pantalla',
+                          orden: '1005',
+                          saldo_texto: ' Saldo pendiente: $50.000.',
+                          resumen_auto: 'Equipo: iPhone 13 - Cambio de pantalla (Orden #1005) • Saldo: $50.000',
+                        })}
+                      </div>
                     </div>
-                    <div>
-                      <label style={{ fontSize: '10.5px', color: theme.textSecondary, display: 'block', marginBottom: '3px' }}>
-                        Mensaje para venta de producto (variables: {'{cliente}'}, {'{producto}'}, {'{total}'}, {'{taller}'})
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                      <label style={{ fontSize: '11px', fontWeight: 700, color: theme.textPrimary }}>
+                        2. Cuando vendes un producto:
                       </label>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                        {[
+                          { tag: '{cliente}', label: '+ Cliente' },
+                          { tag: '{producto}', label: '+ Producto' },
+                          { tag: '{total}', label: '+ Precio' },
+                          { tag: '{taller}', label: '+ Taller' },
+                        ].map((chip) => (
+                          <button
+                            key={chip.tag}
+                            type="button"
+                            onClick={() =>
+                              setData((prev) => ({
+                                ...prev,
+                                waSaleTemplate: `${(prev.waSaleTemplate || '').trim()} ${chip.tag}`.trim(),
+                              }))
+                            }
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: '999px',
+                              border: `1px solid ${theme.accentGreenBright}`,
+                              background: theme.accentGreenSoft,
+                              color: theme.accentGreenText,
+                              fontSize: '10.5px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {chip.label}
+                          </button>
+                        ))}
+                      </div>
                       <textarea
                         rows={2}
+                        placeholder="Ej: gracias por tu compra, aquí tienes el comprobante de tu equipo."
                         value={data.waSaleTemplate || ''}
                         onChange={(e) => setData((prev) => ({ ...prev, waSaleTemplate: e.target.value }))}
                         style={{ ...baseInputStyle, resize: 'vertical' }}
@@ -10654,6 +11221,12 @@ export default function App() {
                 <span style={{ color: theme.textMuted }}>Comprador: </span>
                 <strong>{selectedSaleDetail.buyerName || 'Cliente mostrador'}</strong>
               </div>
+              {selectedSaleDetail.buyerCedula && (
+                <div>
+                  <span style={{ color: theme.textMuted }}>Cédula / NIT: </span>
+                  <strong>{selectedSaleDetail.buyerCedula}</strong>
+                </div>
+              )}
               {selectedSaleDetail.buyerPhone && (
                 <div>
                   <span style={{ color: theme.textMuted }}>Teléfono: </span>
@@ -11696,6 +12269,189 @@ export default function App() {
                 Sí, borrar todo
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL MOVIMIENTOS DE VENTAS (DENTRO DE PRODUCTOS) ================= */}
+      {showProductSalesMovementsModal && (
+        <div
+          className="ios-backdrop-enter"
+          onClick={() => setShowProductSalesMovementsModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 77,
+            backgroundColor: 'rgba(0, 0, 0, 0.82)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+        >
+          <div
+            className="ios-screen-enter"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '410px',
+              backgroundColor: theme.cardSolid,
+              border: `1.5px solid ${theme.borderStrong}`,
+              borderRadius: '22px',
+              padding: '18px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              maxHeight: '86dvh',
+              overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ fontSize: '16px', fontWeight: 800 }}>Movimientos de ventas</div>
+                <div style={{ fontSize: '11px', color: theme.textSecondary }}>
+                  {data.phoneSales.length} {data.phoneSales.length === 1 ? 'venta registrada' : 'ventas registradas'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowProductSalesMovementsModal(false)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: theme.textSecondary,
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {data.phoneSales.length === 0 ? (
+              <div style={{ fontSize: '13px', color: theme.textMuted, textAlign: 'center', padding: '18px' }}>
+                Aún no hay ventas de productos registradas.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {data.phoneSales.map((sale, idx, arr) => {
+                  const curDay = getLocalDayKey(new Date(sale.soldAt || Date.now()));
+                  const prevDay =
+                    idx > 0 ? getLocalDayKey(new Date(arr[idx - 1].soldAt || Date.now())) : null;
+                  const showDivider = idx === 0 || curDay !== prevDay;
+                  const canEditSale = canModifyRecord(sale);
+
+                  return (
+                    <React.Fragment key={sale.id}>
+                      {showDivider && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: idx === 0 ? '2px' : '6px' }}>
+                          <span
+                            style={{
+                              fontSize: '10.5px',
+                              fontWeight: 800,
+                              color: theme.accentGreenText,
+                              background: theme.accentGreenSoft,
+                              padding: '2px 9px',
+                              borderRadius: '999px',
+                            }}
+                          >
+                            {formatDateDividerLabel(sale.soldAt)}
+                          </span>
+                          <div style={{ flex: 1, height: '1px', backgroundColor: theme.border }} />
+                        </div>
+                      )}
+
+                      <div
+                        onClick={() => {
+                          setShowProductSalesMovementsModal(false);
+                          setSelectedSaleDetail(sale);
+                        }}
+                        style={{
+                          backgroundColor: theme.cardSubtle,
+                          border: `1px solid ${theme.border}`,
+                          borderRadius: '13px',
+                          padding: '11px 12px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '7px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: '13.5px', fontWeight: 800 }}>
+                              {sale.category ? `${sale.category}: ` : ''}
+                              {sale.model}
+                            </div>
+                            <div style={{ fontSize: '11.5px', color: theme.textSecondary, marginTop: '2px' }}>
+                              Comprador: {sale.buyerName || 'Cliente mostrador'}
+                              {sale.buyerCedula ? ` • CC: ${sale.buyerCedula}` : ''}
+                            </div>
+                            <div style={{ fontSize: '10.5px', color: theme.textMuted, marginTop: '2px' }}>
+                              {formatDateTimeLabel(sale.soldAt)}
+                            </div>
+                          </div>
+
+                          <span style={{ fontSize: '14px', fontWeight: 800, color: theme.success, whiteSpace: 'nowrap' }}>
+                            +{renderMoney(sale.salePrice)}
+                          </span>
+                        </div>
+
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: canEditSale ? '1fr auto' : '1fr',
+                            gap: '6px',
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowProductSalesMovementsModal(false);
+                              setInvoiceSale(sale);
+                            }}
+                            style={{
+                              padding: '6px 9px',
+                              borderRadius: '8px',
+                              border: `1px solid ${theme.accentGreenBright}`,
+                              background: theme.accentGreenSoft,
+                              color: theme.accentGreenText,
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Ver Factura / PDF
+                          </button>
+                          {canEditSale && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowProductSalesMovementsModal(false);
+                                openEditSaleModal(sale);
+                              }}
+                              style={{
+                                padding: '6px 9px',
+                                borderRadius: '8px',
+                                border: `1px solid ${theme.border}`,
+                                backgroundColor: theme.inputBg,
+                                color: theme.textSecondary,
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Editar
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
